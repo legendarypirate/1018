@@ -80,6 +80,55 @@ const products = [
   { id: 'p3', name: 'Бараа 3', price: 2000 },
 ];
 
+const EXCEL_HEADER_ALIASES: Record<string, string> = {
+  merchantname: 'merchantName',
+  дэлгүүр: 'merchantName',
+  phone: 'phone',
+  утас: 'phone',
+  address: 'address',
+  хаяг: 'address',
+  district: 'district',
+  дүүрэг: 'district',
+  dist_id: 'district',
+  distid: 'district',
+  price: 'price',
+  үнэ: 'price',
+  comment: 'comment',
+  тайлбар: 'comment',
+  goods: 'goods',
+  бараа: 'goods',
+  number: 'number',
+  тоо: 'number',
+};
+
+function normalizeExcelHeader(key: string) {
+  return String(key || '')
+    .trim()
+    .toLowerCase()
+    .replace(/ё/g, 'е')
+    .replace(/[\s_-]+/g, '');
+}
+
+function normalizeExcelRow(row: any) {
+  const mapped: Record<string, any> = {};
+  Object.entries(row || {}).forEach(([key, value]) => {
+    const field = EXCEL_HEADER_ALIASES[normalizeExcelHeader(key)];
+    if (field) mapped[field] = value;
+  });
+
+  // Old 7-column files have no district column → Орон нутаг
+  return {
+    merchantName: String(mapped.merchantName || '').trim(),
+    phone: String(mapped.phone || '').trim(),
+    address: String(mapped.address || '').trim(),
+    district: String(mapped.district || '').trim(),
+    price: parseFloat(mapped.price) || 0,
+    comment: String(mapped.comment || '').trim(),
+    goods: String(mapped.goods || '').trim(),
+    number: String(mapped.number || '').trim(),
+  };
+}
+
 interface DeliveryStatus {
   id: number;
   status: string;
@@ -154,7 +203,8 @@ const [districts, setDistricts] = useState([
   { id: 3, name: 'Сүхбаатар' },
   { id: 4, name: 'Чингэлтэй' },
   { id: 5, name: 'Сонгинохайрхан' },
-  { id: 6, name: 'Баянгол' }
+  { id: 6, name: 'Баянгол' },
+  { id: 7, name: 'Орон нутаг' },
 ]);
 
 const [selectedDistrict, setSelectedDistrict] = useState<number | null>(null);
@@ -785,7 +835,7 @@ const handleDistrictFilterChange = (value: number | null) => {
         status: 1,
         dist_id: values.dist_id, // Add district ID
         is_paid: isPaid,
-        is_rural: isRural,
+        is_rural: values.dist_id === 7 || isRural,
         price: Number(values.price),
         comment: values.comment,
         goods: values.goods,
@@ -852,29 +902,20 @@ const processExcelFile = async (file: File) => {
   reader.onload = async (e) => {
     const data = new Uint8Array(e.target?.result as ArrayBuffer);
     const workbook = XLSX.read(data, { type: 'array' });
-    const sheet = workbook.Sheets[workbook.SheetNames[0]];
+    const sheetName =
+      workbook.SheetNames.find(
+        (name) => !['districts', 'readme'].includes(name.toLowerCase()),
+      ) || workbook.SheetNames[0];
+    const sheet = workbook.Sheets[sheetName];
 
-    // ✅ Updated header to include 'goods' after 'comment'
-    const json = XLSX.utils.sheet_to_json(sheet, { 
-      header: ['merchantName', 'phone', 'address', 'price', 'comment', 'goods','number'],
-      range: 1, // Skip header row
-      defval: '', // Default empty cells to ''
-      raw: false
+    const json = XLSX.utils.sheet_to_json(sheet, {
+      defval: '',
+      raw: false,
     });
 
-    // ✅ Include goods in formatted data
     const formatted = json
-      .filter((row: any) => row.merchantName && row.merchantName.trim() !== '')
-      .map((row: any) => ({
-        merchantName: String(row.merchantName || '').trim(),
-        phone: String(row.phone || '').trim(),
-        address: String(row.address || '').trim(),
-        price: parseFloat(row.price) || 0,
-        comment: String(row.comment || '').trim(),
-        goods: String(row.goods || '').trim(), // ✅ Added field
-        number: String(row.number || '').trim(),
-
-      }));
+      .map((row: any) => normalizeExcelRow(row))
+      .filter((row: any) => row.merchantName && row.merchantName.trim() !== '');
 
     console.log('Total rows found:', json.length);
     console.log('Filtered rows:', formatted.length);
@@ -1147,7 +1188,7 @@ const handleExcelImport = (e: React.ChangeEvent<HTMLInputElement>) => {
   </>
 )}
         {hasPermission('delivery:excel_import_delivery') && (
-
+        <>
         <div
   onClick={() => fileInputRef.current?.click()}
   onDragOver={(e) => e.preventDefault()}
@@ -1166,6 +1207,24 @@ const handleExcelImport = (e: React.ChangeEvent<HTMLInputElement>) => {
 >
   📂 Import Excel
 </div>
+        <a
+          href="/delivery_import_template.xlsx"
+          download="delivery_import_template.xlsx"
+          style={{
+            display: 'inline-block',
+            padding: '8px 16px',
+            border: '1px solid #d9d9d9',
+            borderRadius: '4px',
+            backgroundColor: '#fff',
+            color: '#389e0d',
+            fontWeight: 500,
+            fontSize: '14px',
+            textDecoration: 'none',
+          }}
+        >
+          ⬇ Template
+        </a>
+        </>
 )}
 
 <input
@@ -1272,7 +1331,10 @@ const handleExcelImport = (e: React.ChangeEvent<HTMLInputElement>) => {
   name="dist_id"
   rules={[{ required: true, message: 'Дүүрэг сонгоно уу!' }]}
 >
-  <Select placeholder="Дүүрэг сонгох">
+  <Select
+    placeholder="Дүүрэг сонгох"
+    onChange={(value) => setIsRural(value === 7)}
+  >
     {districts.map((district) => (
       <Select.Option key={district.id} value={district.id}>
         {district.name}

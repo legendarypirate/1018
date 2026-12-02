@@ -454,6 +454,57 @@ exports.getItemsByDeliveryId = async (req, res) => {
   }
 };
 
+const DISTRICT_NAME_TO_ID = {
+  'баянзүрх': 1,
+  'bayanzurkh': 1,
+  'хан уул': 2,
+  'хан-уул': 2,
+  'хануул': 2,
+  'khan uul': 2,
+  'khan-uul': 2,
+  'khanuul': 2,
+  'сүхбаатар': 3,
+  'sukhbaatar': 3,
+  'чингэлтэй': 4,
+  'chingeltei': 4,
+  'сонгинохайрхан': 5,
+  'songinokhairkhan': 5,
+  'баянгол': 6,
+  'bayangol': 6,
+  'орон нутаг': 7,
+  'ороннутаг': 7,
+  'oron nutag': 7,
+  'oronnutag': 7,
+  'rural': 7,
+};
+
+function resolveImportDistrict(item) {
+  const raw = item.district ?? item.dist_id ?? item['Дүүрэг'] ?? '';
+  const text = String(raw).trim();
+  if (!text) {
+    return { dist_id: 7, is_rural: true };
+  }
+
+  const asNum = Number(text);
+  if (Number.isInteger(asNum) && asNum >= 1 && asNum <= 7) {
+    return { dist_id: asNum, is_rural: asNum === 7 };
+  }
+
+  const key = text
+    .toLowerCase()
+    .replace(/ё/g, 'е')
+    .replace(/[-_]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const compact = key.replace(/ /g, '');
+  const distId =
+    DISTRICT_NAME_TO_ID[key] ||
+    DISTRICT_NAME_TO_ID[compact] ||
+    7;
+
+  return { dist_id: distId, is_rural: distId === 7 };
+}
+
 exports.importExcelDeliveries = async (req, res) => {
   const { deliveries } = req.body;
 
@@ -475,12 +526,15 @@ exports.importExcelDeliveries = async (req, res) => {
       }
 
       const delivery_id = await generateDeliveryId();
+      const district = resolveImportDistrict(item);
 
       const newDelivery = await Delivery.create({
         delivery_id,
         merchant_id: merchant.id,
         phone: String(item.phone || ''),       // Ensure phone is string
-        address: String(item.address || ''),   // Ensure address is string
+        address: String(item.address || ''),   // Address is separate from district
+        dist_id: district.dist_id,
+        is_rural: district.is_rural,
         price: parseFloat(item.price) || 0,    // Parse price safely
         comment: String(item.comment || ''),   // Ensure comment is string
         goods: String(item.goods || ''),       // ✅ New field added
@@ -600,7 +654,17 @@ exports.findAll = async (req, res) => {
     }
 
     if (distId) {
-      where.dist_id = distId; // Add district filter
+      const parsedDistId = parseInt(distId, 10);
+      // 7 = Орон нутаг: include explicit rural rows and older imports with no district
+      if (parsedDistId === 7) {
+        where[Op.or] = [
+          { dist_id: 7 },
+          { dist_id: null },
+          { is_rural: true },
+        ];
+      } else {
+        where.dist_id = parsedDistId;
+      }
     }
 
     // Date range (inclusive, Ulaanbaatar time)
