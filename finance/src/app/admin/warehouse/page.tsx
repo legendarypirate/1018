@@ -1,237 +1,237 @@
 'use client';
 
-import React, { useState, useMemo,useRef,useEffect } from 'react';
-import { Table, Button, Space, Input, DatePicker, Drawer, Form ,Select,Tag,Modal} from 'antd';
+import React, { useEffect, useState } from 'react';
+import {
+  Table,
+  Button,
+  Space,
+  Input,
+  Drawer,
+  Form,
+  Tag,
+  App,
+} from 'antd';
 import type { ColumnsType } from 'antd/es/table';
-import { EditOutlined, DeleteOutlined } from '@ant-design/icons';
+import {
+  EditOutlined,
+  DeleteOutlined,
+  ExclamationCircleOutlined,
+} from '@ant-design/icons';
 import dayjs from 'dayjs';
-import isSameOrAfter from 'dayjs/plugin/isSameOrAfter';
-import isSameOrBefore from 'dayjs/plugin/isSameOrBefore';
 
-dayjs.extend(isSameOrAfter);
-dayjs.extend(isSameOrBefore);
-interface Region {
+interface Warehouse {
   id: number;
   name: string;
+  createdAt?: string;
+  goodsCount?: number;
+  requestCount?: number;
+  unused?: boolean;
 }
 
-
-
-export default function DeliveryPage() {
-  const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
+export default function WarehousePage() {
+  const { modal, message } = App.useApp();
   const [form] = Form.useForm();
-  const [isDrawerVisible, setIsDrawerVisible] = useState(false);
-  const [regionData, setRegionData] = useState<Region[]>([]);
-  const [pagination, setPagination] = useState({ current: 1, pageSize: 10, total: 0 });
+  const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [editing, setEditing] = useState<Warehouse | null>(null);
 
-const columns: ColumnsType<Region> = [
-  {
-    title: 'Үүссэн огноо',
-    dataIndex: 'createdAt',
-    render: (text: string) => {
-      return dayjs(text).format('YYYY-MM-DD hh:mm A'); // Format the date here
-    },
-  },
+  const apiBase = process.env.NEXT_PUBLIC_API_URL;
 
-  {
-    title: 'Нэр',
-    dataIndex: 'name',
-    key: 'name',
-    render: (_: any, record: any) => (
-      <Tag color={record.color}>
-        {record.name}
-      </Tag>
-    ),
-  }, {
-    title: 'Үйлдэл',
-    key: 'actions',
-    render: (_: any, record: Region) => (
-      <Space>
-        <Button
-          type="link"
-          icon={<EditOutlined />}
-          onClick={() => alert(`Edit ${record.name}`)}
-        >
-          Edit
-        </Button>
-        <Button
-          type="link"
-          danger
-          icon={<DeleteOutlined />}
-          onClick={() => handleDelete(record.id)}
-        >
-          Delete
-        </Button>
-      </Space>
-    ),
-  },
-];
-
-  const handleDelete = async (id: number) => {
+  const fetchData = async () => {
+    setLoading(true);
     try {
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/ware/${id}`, {
-        method: "DELETE",
-      });
-  
-      if (response.ok) {
-        console.log("Deleted successfully");
-        const refreshed = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/ware`);
-        const refreshedResult = await refreshed.json();
-        if (refreshedResult.success) {
-            setRegionData(refreshedResult.data);
-        }
+      const res = await fetch(`${apiBase}/api/ware`);
+      const result = await res.json();
+      if (result.success) {
+        setWarehouses(result.data || []);
       } else {
-        console.error("Failed to delete");
+        message.error(result.message || 'Агуулах ачаалахад алдаа гарлаа');
       }
     } catch (error) {
-      console.error("Error deleting:", error);
+      console.error('Error fetching warehouses:', error);
+      message.error('Агуулах ачаалахад алдаа гарлаа');
+    } finally {
+      setLoading(false);
     }
   };
+
   useEffect(() => {
-    document.title = 'Хүргэлтийн төлөв';
-    const fetchData = async () => {
-      try {
-     
-  
-        // Always fetch deliveries on page/size change
-        const deliveryRes = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/ware`);
-        const deliveriesResult = await deliveryRes.json();
-  
-        if (deliveriesResult.success) {
-            setRegionData(deliveriesResult.data);
-          
-        }
-      } catch (error) {
-        console.error('Error fetching data:', error);
-      }
-    };
-  
+    document.title = 'Агуулах';
     fetchData();
-  }, [pagination.current, pagination.pageSize]);
-  
-  
-  
-  const rowSelection = {
-    selectedRowKeys,
-    onChange: (selectedKeys: React.Key[]) => {
-      setSelectedRowKeys(selectedKeys);
-    },
+  }, []);
+
+  const openCreate = () => {
+    setEditing(null);
+    form.resetFields();
+    setDrawerOpen(true);
   };
 
-  const handleDeliveryButton = () => {
-    setIsDrawerVisible(true);
+  const openEdit = (record: Warehouse) => {
+    setEditing(record);
+    form.setFieldsValue({ name: record.name });
+    setDrawerOpen(true);
   };
 
-  // Handle form submission (for example, you could save data here)
-  const handleOk = async () => {
+  const closeDrawer = () => {
+    setDrawerOpen(false);
+    setEditing(null);
+    form.resetFields();
+  };
+
+  const handleSave = async () => {
     try {
       const values = await form.validateFields();
-  
-      // Construct the request payload
-      const payload = {
-        name: values.name,
-      };
-  
-      // Send the POST request
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/ware`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(payload),
+      setSaving(true);
+      const url = editing
+        ? `${apiBase}/api/ware/${editing.id}`
+        : `${apiBase}/api/ware`;
+      const res = await fetch(url, {
+        method: editing ? 'PATCH' : 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: values.name.trim() }),
       });
-  
-      const result = await response.json();
-  
-      if (result.success) {
-        // Optionally refresh the delivery list
-        const refreshed = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/ware`);
-        const refreshedResult = await refreshed.json();
-        if (refreshedResult.success) {
-            setRegionData(refreshedResult.data);
-        }
-  
-        // Reset form and close drawer
-        form.resetFields();
-        setIsDrawerVisible(false);
-      } else {
-        console.error('Failed to create delivery:', result.message);
+      const result = await res.json().catch(() => ({}));
+      if (!res.ok || result.success === false) {
+        message.error(result.message || 'Хадгалахад алдаа гарлаа');
+        return;
       }
+      message.success(editing ? 'Агуулах шинэчлэгдлээ' : 'Агуулах үүслээ');
+      closeDrawer();
+      await fetchData();
     } catch (err) {
-      console.error('Validation or request error:', err);
+      if (err && typeof err === 'object' && 'errorFields' in err) return;
+      message.error('Хадгалахад алдаа гарлаа');
+    } finally {
+      setSaving(false);
     }
   };
 
+  const handleDelete = (record: Warehouse) => {
+    const unused = record.unused !== false && !record.goodsCount && !record.requestCount;
+    if (!unused) {
+      message.warning(
+        'Энэ агуулах ашиглагдаж байна. Бараа эсвэл хүсэлттэй агуулахаа устгах боломжгүй.'
+      );
+      return;
+    }
 
-  const handleCloseDrawer = () => {
-    setIsDrawerVisible(false);
+    modal.confirm({
+      title: 'Агуулах устгах уу?',
+      icon: <ExclamationCircleOutlined />,
+      content: `"${record.name}" устгагдана. Энэ үйлдлийг буцаах боломжгүй.`,
+      okText: 'Устгах',
+      okType: 'danger',
+      cancelText: 'Болих',
+      onOk: async () => {
+        const res = await fetch(`${apiBase}/api/ware/${record.id}`, {
+          method: 'DELETE',
+        });
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok || json.success === false) {
+          message.error(json.message || 'Устгахад алдаа гарлаа');
+          throw new Error(json.message || 'Delete failed');
+        }
+        message.success('Агуулах устгагдлаа');
+        await fetchData();
+      },
+    });
   };
 
+  const columns: ColumnsType<Warehouse> = [
+    {
+      title: 'Үүссэн огноо',
+      dataIndex: 'createdAt',
+      render: (text: string) =>
+        text ? dayjs(text).format('YYYY-MM-DD HH:mm') : '—',
+    },
+    {
+      title: 'Нэр',
+      dataIndex: 'name',
+      render: (name: string, record) => (
+        <Space>
+          <span>{name}</span>
+          {record.unused ? (
+            <Tag color="default">Ашиглагдаагүй</Tag>
+          ) : (
+            <Tag color="blue">
+              {(record.goodsCount || 0) + (record.requestCount || 0)} бараа/хүсэлт
+            </Tag>
+          )}
+        </Space>
+      ),
+    },
+    {
+      title: 'Үйлдэл',
+      key: 'actions',
+      width: 200,
+      render: (_, record) => (
+        <Space>
+          <Button
+            type="link"
+            icon={<EditOutlined />}
+            onClick={() => openEdit(record)}
+          >
+            Засах
+          </Button>
+          <Button
+            type="link"
+            danger
+            icon={<DeleteOutlined />}
+            disabled={!record.unused}
+            onClick={() => handleDelete(record)}
+          >
+            Устгах
+          </Button>
+        </Space>
+      ),
+    },
+  ];
+
   return (
-    <div style={{ paddingBottom: '100px' }}> {/* Adding padding to prevent overlap with fixed button */}
+    <div style={{ paddingBottom: 40 }}>
       <h1 style={{ marginBottom: 24 }}>Агуулах</h1>
 
       <Space style={{ marginBottom: 16 }} wrap>
-       
-         <Button
-          type="primary"
-          style={{ marginLeft: 'auto' }}
-          onClick={handleDeliveryButton}
-        >
+        <Button type="primary" onClick={openCreate}>
           + Агуулах үүсгэх
         </Button>
       </Space>
 
       <Table
-  rowSelection={rowSelection}
-  columns={columns}
-  dataSource={regionData}
-  rowKey="id"
-  pagination={{
-    position: ['topRight'], // 👈 This moves pagination to top-right
-    current: pagination.current,
-    pageSize: pagination.pageSize,
-    total: pagination.total,
-    showSizeChanger: true,
-    onChange: (page, pageSize) => {
-      setPagination((prev) => ({
-        ...prev,
-        current: page,
-        pageSize: pageSize,
-      }));
-    },
-  }}
-/>
+        columns={columns}
+        dataSource={warehouses}
+        rowKey="id"
+        loading={loading}
+        pagination={{
+          position: ['topRight'],
+          showSizeChanger: true,
+        }}
+      />
 
-
- <Drawer
-        title="Агуулах үүсгэх"
+      <Drawer
+        title={editing ? 'Агуулах засах' : 'Агуулах үүсгэх'}
         placement="right"
-        visible={isDrawerVisible}
-        onClose={handleCloseDrawer}
-        width="400px"  // Adjust the width as needed
-        height="100%"  // Full height
-        bodyStyle={{ padding: '20px' }}
+        open={drawerOpen}
+        onClose={closeDrawer}
+        width={400}
       >
         <Form form={form} layout="vertical">
-
           <Form.Item
             label="Агуулахын нэр"
             name="name"
-            rules={[{ required: true, message: 'Please input the ware!' }]}
+            rules={[{ required: true, message: 'Агуулахын нэр оруулна уу' }]}
           >
             <Input placeholder="Нэр оруулах" />
           </Form.Item>
-        
           <Form.Item>
-            <Button type="primary" onClick={handleOk} block>
-              Үүсгэх
+            <Button type="primary" onClick={handleSave} loading={saving} block>
+              {editing ? 'Хадгалах' : 'Үүсгэх'}
             </Button>
           </Form.Item>
         </Form>
       </Drawer>
-      {/* Fixed Bottom Section */}
-      
     </div>
   );
 }
