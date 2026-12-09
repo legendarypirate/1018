@@ -67,6 +67,9 @@ async function sendToTokens(tokens, { title, body, data } = {}) {
         priority: "high",
         notification: {
           sound: "default",
+          channelId: "deliveries",
+          icon: "ic_stat_notify",
+          color: "#204A35",
         },
       },
       apns: {
@@ -85,8 +88,28 @@ async function sendToTokens(tokens, { title, body, data } = {}) {
   }
 }
 
+async function persistForUsers(db, userIds, payload) {
+  const ids = [...new Set((userIds || []).filter(Boolean).map(Number))];
+  if (!ids.length || !db.push_notifications) return;
+  try {
+    await db.push_notifications.bulkCreate(
+      ids.map((user_id) => ({
+        user_id,
+        title: payload.title || "",
+        body: payload.body || "",
+        type: payload.data?.type || "push",
+        data: JSON.stringify(payload.data || {}),
+        is_read: false,
+      }))
+    );
+  } catch (err) {
+    console.error("FCM persist failed:", err.message);
+  }
+}
+
 async function notifyDriver(db, driverId, payload) {
   if (!driverId) return;
+  await persistForUsers(db, [driverId], payload);
   const driver = await db.users.findByPk(driverId, {
     attributes: ["id", "username", "fcm_token"],
   });
@@ -97,8 +120,13 @@ async function notifyDriver(db, driverId, payload) {
 async function notifyAdmins(db, payload) {
   const admins = await db.users.findAll({
     where: { role_id: 1 },
-    attributes: ["fcm_token"],
+    attributes: ["id", "fcm_token"],
   });
+  await persistForUsers(
+    db,
+    admins.map((admin) => admin.id),
+    payload
+  );
   await sendToTokens(
     admins.map((admin) => admin.fcm_token),
     payload

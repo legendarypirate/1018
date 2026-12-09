@@ -1,7 +1,12 @@
 module.exports = app => {
     const notification = require("../controllers/notification.controller.js");
+    const push = require("../controllers/push_notification.controller.js");
   
     var router = require("express").Router();
+
+    router.get("/inbox", push.inbox);
+    router.get("/inbox/unread", push.unread);
+    router.post("/inbox/read", push.markRead);
   
     // Create a new Tutorial
     router.post("/", notification.create);

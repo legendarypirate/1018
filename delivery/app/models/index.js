@@ -35,6 +35,7 @@ db.statuses = require("./status.model.js")(sequelize, Sequelize);
 db.orders = require("./order.model.js")(sequelize, Sequelize);
 db.regions = require("./region.model.js")(sequelize, Sequelize);
 db.notifications = require("./notification.model.js")(sequelize, Sequelize);
+db.push_notifications = require("./push_notification.model.js")(sequelize, Sequelize);
 db.logs = require("./log.model.js")(sequelize, Sequelize);
 db.summaries = require("./summary.model.js")(sequelize, Sequelize);
 db.permissions = require("./permission.model.js")(sequelize, Sequelize);
