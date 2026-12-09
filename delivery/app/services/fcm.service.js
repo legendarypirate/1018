@@ -83,6 +83,16 @@ async function sendToTokens(tokens, { title, body, data } = {}) {
       },
     });
     console.log(`FCM sent: ${result.successCount} ok, ${result.failureCount} fail`);
+    result.responses.forEach((response, index) => {
+      if (!response.success) {
+        console.error(
+          "FCM token fail:",
+          String(list[index] || "").slice(0, 24),
+          response.error?.code,
+          response.error?.message
+        );
+      }
+    });
   } catch (err) {
     console.error("FCM send failed:", err.message);
   }
