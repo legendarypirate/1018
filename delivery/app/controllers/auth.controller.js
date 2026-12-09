@@ -276,6 +276,52 @@ exports.verifyOtp = async (req, res) => {
   }
 };
 
+exports.saveFcmToken = async (req, res) => {
+  const { user_id, token } = req.body;
+  if (!user_id || !token) {
+    return res.status(400).json({
+      success: false,
+      message: "user_id and token are required",
+    });
+  }
+
+  try {
+    const user = await User.findByPk(user_id);
+    if (!user) {
+      return res.status(404).json({ success: false, message: "User not found" });
+    }
+    await user.update({ fcm_token: token });
+    res.json({ success: true });
+  } catch (err) {
+    console.error("saveFcmToken:", err);
+    res.status(500).json({ success: false, message: "Internal server error" });
+  }
+};
+
+exports.clearFcmToken = async (req, res) => {
+  const { user_id, token } = req.body;
+  if (!user_id) {
+    return res.status(400).json({
+      success: false,
+      message: "user_id is required",
+    });
+  }
+
+  try {
+    const user = await User.findByPk(user_id);
+    if (!user) {
+      return res.status(404).json({ success: false, message: "User not found" });
+    }
+    if (!token || user.fcm_token === token) {
+      await user.update({ fcm_token: null });
+    }
+    res.json({ success: true });
+  } catch (err) {
+    console.error("clearFcmToken:", err);
+    res.status(500).json({ success: false, message: "Internal server error" });
+  }
+};
+
 exports.updateInfo = async (req, res) => {
   try {
     const { id, password } = req.body;

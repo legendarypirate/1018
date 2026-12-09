@@ -19,6 +19,8 @@ module.exports = app => {
 
     router.post("/verifyOtp", auth.verifyOtp);
     router.post("/updateInfo", auth.updateInfo);
+    router.post("/fcm-token", auth.saveFcmToken);
+    router.post("/fcm-token/clear", auth.clearFcmToken);
 
   
     app.use("/api/auth", router);

@@ -8,6 +8,7 @@ const Good = db.goods;
 const DeliveryItem = db.delivery_items;
 const cloudinary = require('../config/cloudinary');
 const { ubDayRange, ubTodayRange, isYmd } = require("../utils/timezone");
+const { notifyDriver } = require("../services/fcm.service");
 
 exports.upload = async (req, res) => {
   try {
@@ -599,6 +600,19 @@ exports.importExcelDeliveries = async (req, res) => {
     await db.histories.bulkCreate(historyRecords, { transaction: t });
 
     await t.commit();
+
+    const count = delivery_ids.length;
+    notifyDriver(db, driver_id, {
+      title: "Шинэ хүргэлт",
+      body: count === 1
+        ? "Танд 1 хүргэлт хуваарилагдлаа"
+        : `Танд ${count} хүргэлт хуваарилагдлаа`,
+      data: {
+        type: "delivery_assigned",
+        count,
+        driver_id,
+      },
+    }).catch((err) => console.error("FCM allocate:", err));
 
     res.json({
       success: true,

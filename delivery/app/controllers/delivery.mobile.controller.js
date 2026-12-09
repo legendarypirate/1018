@@ -14,6 +14,7 @@ const fs = require('fs');
 const cloudinary = require('cloudinary').v2; // Make sure cloudinary is configured
 const { DRIVER_FEE_PER_DELIVERY } = require("../constants/delivery");
 const { TIMEZONE, ubDayRange, ubTodayRange, toDateKey, isYmd } = require("../utils/timezone");
+const { notifyAdmins, statusLabel } = require("../services/fcm.service");
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: {
@@ -23,6 +24,27 @@ const upload = multer({
 
 const ubDateExpr = (column) =>
   literal(`DATE("${column}" AT TIME ZONE '${TIMEZONE}')`);
+
+async function notifyDriverStatusChange(delivery, statusId) {
+  const label = await statusLabel(db, statusId);
+  let driverName = "Жолооч";
+  if (delivery.driver_id) {
+    const driver = await User.findByPk(delivery.driver_id, {
+      attributes: ["username"],
+    });
+    if (driver?.username) driverName = driver.username;
+  }
+  const address = delivery.address ? ` · ${delivery.address}` : "";
+  await notifyAdmins(db, {
+    title: "Хүргэлтийн төлөв",
+    body: `${driverName} ${label}: #${delivery.id}${address}`,
+    data: {
+      type: "delivery_status",
+      delivery_id: delivery.id,
+      status: statusId,
+    },
+  });
+}
 
 
 exports.findDriverDeliveriesWithStatus = (req, res) => {
@@ -415,12 +437,17 @@ exports.completeDelivery = async (req, res) => {
 
       await t.commit();
 
+      const statusId = parseInt(status, 10);
+      notifyDriverStatusChange(delivery, statusId).catch((err) =>
+        console.error("FCM status:", err)
+      );
+
       res.send({
         success: true,
         message: "Delivery status updated successfully.",
         data: {
           id,
-          status: parseInt(status, 10),
+          status: statusId,
           image: updateData.image || null,
         },
       });
@@ -594,4 +621,49 @@ exports.findWithStatusCustomer = (req, res) => {
       message: err.message || "Some error occurred while retrieving deliveries."
     });
   });
+};
+
+exports.updateStatus = async (req, res) => {
+  const id = req.params.id;
+  const status = req.body.status;
+
+  if (!status) {
+    return res.status(400).send({
+      success: false,
+      message: "Status is required.",
+    });
+  }
+
+  try {
+    const delivery = await Delivery.findByPk(id);
+    if (!delivery) {
+      return res.status(404).send({
+        success: false,
+        message: "Delivery not found.",
+      });
+    }
+
+    const statusId = parseInt(status, 10);
+    const updateData = { status: statusId };
+    if (statusId === 3) {
+      updateData.delivered_at = new Date();
+    }
+
+    await delivery.update(updateData);
+    notifyDriverStatusChange(delivery, statusId).catch((err) =>
+      console.error("FCM status:", err)
+    );
+
+    res.send({
+      success: true,
+      message: "Delivery status updated successfully.",
+      data: { id, status: statusId },
+    });
+  } catch (err) {
+    console.error("updateStatus:", err);
+    res.status(500).send({
+      success: false,
+      message: "Server error: " + err.message,
+    });
+  }
 };

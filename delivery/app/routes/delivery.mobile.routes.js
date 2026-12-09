@@ -31,6 +31,7 @@ module.exports = app => {
 
     // Mark delivery as complete
     router.post("/complete/:id", delivery.completeDelivery);
+    router.put("/:id/status", delivery.updateStatus);
     router.get("/driver/:id/status-2", delivery.findDriverDeliveriesWithStatus);
     router.get("/:deliveryId", delivery.findByDeliverId);
 
