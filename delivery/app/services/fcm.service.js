@@ -113,7 +113,10 @@ async function notifyDriver(db, driverId, payload) {
   const driver = await db.users.findByPk(driverId, {
     attributes: ["id", "username", "fcm_token"],
   });
-  if (!driver?.fcm_token) return;
+  if (!driver?.fcm_token) {
+    console.warn(`FCM skip: driver ${driverId} has no fcm_token`);
+    return;
+  }
   await sendToTokens([driver.fcm_token], payload);
 }
 
