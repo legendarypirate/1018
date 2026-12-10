@@ -82,12 +82,13 @@ exports.status = async (req, res) => {
     // Bulk update the deliveries
     await Delivery.update(
       {
-        status: status_id,      // Set the status to 2 (or any value that represents the allocated state)
+        status: status_id,
       },
       {
         where: {
-          id: delivery_ids, // Filter by the selected delivery IDs
+          id: delivery_ids,
         },
+        fields: ["status"],
       }
     );
 
@@ -100,6 +101,42 @@ exports.status = async (req, res) => {
     res.status(500).json({
       success: false,
       message: "Server error while allocating deliveries.",
+    });
+  }
+};
+
+exports.updateDistrict = async (req, res) => {
+  const { dist_id, delivery_ids } = req.body;
+  const distId = parseInt(dist_id, 10);
+
+  if (Number.isNaN(distId) || !Array.isArray(delivery_ids) || delivery_ids.length === 0) {
+    return res.status(400).json({
+      success: false,
+      message: "District ID and a list of delivery IDs are required.",
+    });
+  }
+
+  try {
+    await Delivery.update(
+      {
+        dist_id: distId,
+        is_rural: distId === 7,
+      },
+      {
+        where: { id: delivery_ids },
+        fields: ["dist_id", "is_rural"],
+      }
+    );
+
+    res.json({
+      success: true,
+      message: "Deliveries district updated successfully.",
+    });
+  } catch (error) {
+    console.error("Error updating districts:", error);
+    res.status(500).json({
+      success: false,
+      message: "Server error while updating districts.",
     });
   }
 };
@@ -579,6 +616,7 @@ exports.importExcelDeliveries = async (req, res) => {
       {
         where: { id: delivery_ids },
         transaction: t,
+        fields: ["driver_id", "status"],
       }
     );
 
@@ -865,7 +903,7 @@ exports.update = (req, res) => {
   const id = req.params.id;
 
   // Validate request (ensure at least one field is provided)
-  if (!req.body.phone && !req.body.address && !req.body.price && !req.body.goods && !req.body.number && !req.body.comment) {
+  if (!req.body.phone && !req.body.address && !req.body.price && !req.body.goods && !req.body.number && !req.body.comment && req.body.dist_id == null) {
     return res.status(400).json({
       success: false,
       message: "Request body cannot be empty. At least one field is required.",
@@ -881,6 +919,14 @@ exports.update = (req, res) => {
     number: req.body.number || null,
     comment: req.body.comment || null,
   };
+
+  if (req.body.dist_id !== undefined && req.body.dist_id !== null && req.body.dist_id !== '') {
+    const distId = parseInt(req.body.dist_id, 10);
+    if (!Number.isNaN(distId)) {
+      updateData.dist_id = distId;
+      updateData.is_rural = distId === 7 || req.body.is_rural === true;
+    }
+  }
 
   // Remove null or undefined values from updateData
   Object.keys(updateData).forEach(key => {

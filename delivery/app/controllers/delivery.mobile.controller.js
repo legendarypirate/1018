@@ -54,7 +54,11 @@ exports.findDriverDeliveriesWithStatus = (req, res) => {
       where: {
           driver_id: driverId,
           status: 2
-      }
+      },
+      order: [
+        ['dist_id', 'ASC'],
+        ['id', 'ASC'],
+      ],
   })
   .then(data => {
       res.send({

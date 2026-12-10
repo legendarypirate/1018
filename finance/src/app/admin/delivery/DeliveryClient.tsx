@@ -72,6 +72,7 @@ interface Delivery {
   items?: Item[];
   is_paid: boolean;
   is_rural: boolean;
+  dist_id?: number | null;
 }
 
 const products = [
@@ -79,6 +80,28 @@ const products = [
   { id: 'p2', name: 'Бараа 2', price: 1500 },
   { id: 'p3', name: 'Бараа 3', price: 2000 },
 ];
+
+const DISTRICT_NAMES: Record<number, string> = {
+  1: 'Баянзүрх',
+  2: 'Хан-Уул',
+  3: 'Сүхбаатар',
+  4: 'Чингэлтэй',
+  5: 'Сонгинохайрхан',
+  6: 'Баянгол',
+  7: 'Орон нутаг',
+};
+
+function districtLabel(record: { dist_id?: number | null; is_rural?: boolean }): string {
+  const id = Number(record.dist_id);
+  if (DISTRICT_NAMES[id]) return DISTRICT_NAMES[id];
+  return 'Орон нутаг';
+}
+
+function districtAddress(record: Delivery): string {
+  const name = districtLabel(record);
+  const address = String(record.address || '').trim();
+  return address ? `${name} · ${address}` : name;
+}
 
 const EXCEL_HEADER_ALIASES: Record<string, string> = {
   merchantname: 'merchantName',
@@ -188,6 +211,8 @@ const [historyLoading, setHistoryLoading] = useState(false);
   const [priceDisabled, setPriceDisabled] = useState(false);
 
   const [isStatusModal, setIsStatusModal] = useState(false);
+  const [isDistrictModal, setIsDistrictModal] = useState(false);
+  const [selectDistrictId, setSelectDistrictId] = useState<number | null>(null);
   const [selectedDelivery, setSelectedDelivery] = useState<Delivery | null>(null);
   const [isEditModal, setIsEditModal] = useState(false);
 
@@ -219,6 +244,7 @@ const [districtFilter, setDistrictFilter] = useState<number | null>(null);
     goods: record.goods,        // Add this
     number: record.number,      // Add this
     comment: record.comment,    // Add this
+    dist_id: record.dist_id ?? (record.is_rural ? 7 : undefined),
   });
   setIsEditModal(true);
 };
@@ -245,6 +271,8 @@ const handleEdit = async () => {
       goods: values.goods,        // Add this
       number: values.number,      // Add this
       comment: values.comment,    // Add this
+      dist_id: values.dist_id,
+      is_rural: values.dist_id === 7,
     };
 
 
@@ -309,6 +337,9 @@ const baseColumns: ColumnsType<Delivery> = [
     render: (phone: string, record: Delivery) => (
       <div>
         <div style={{ fontWeight: 500 }}>{phone}</div>
+        <div style={{ fontSize: '12px', color: '#204A35', fontWeight: 600, marginTop: '2px' }}>
+          {districtLabel(record)}
+        </div>
         <div style={{ fontSize: '12px', color: '#666', marginTop: '2px' }}>
           {record.address}
         </div>
@@ -553,6 +584,41 @@ const handleViewHistory = async (deliveryId: number) => {
       }
     } catch (error) {
       console.error('Error allocating deliveries:', error);
+    }
+  };
+
+  const handleDistrictChange = async () => {
+    if (!selectDistrictId) {
+      alert('Дүүрэг сонгоно уу');
+      return;
+    }
+
+    try {
+      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/delivery/district`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          dist_id: selectDistrictId,
+          delivery_ids: selectedRowKeys,
+        }),
+      });
+
+      const result = await response.json();
+
+      if (result.success) {
+        setIsDistrictModal(false);
+        setSelectDistrictId(null);
+        setSelectedRowKeys([]);
+        setRefreshKey((prev) => prev + 1);
+        message.success('Дүүрэг амжилттай солигдлоо');
+      } else {
+        alert(result.message || 'Дүүрэг солиход алдаа гарлаа');
+      }
+    } catch (error) {
+      console.error('Error updating districts:', error);
+      alert('Дүүрэг солиход алдаа гарлаа');
     }
   };
   
@@ -1516,6 +1582,13 @@ const handleExcelImport = (e: React.ChangeEvent<HTMLInputElement>) => {
           >
             Төлөв солих
           </Button>
+          <Button
+            type="primary"
+            onClick={() => setIsDistrictModal(true)}
+            disabled={selectedRowKeys.length === 0}
+          >
+            Дүүрэг солих
+          </Button>
 <Button
   type="primary"
   disabled={selectedRowKeys.length === 0}
@@ -1645,7 +1718,7 @@ const handleExcelImport = (e: React.ChangeEvent<HTMLInputElement>) => {
           printWindow.document.write(`
             <tr>
               <td>${row.merchant?.username ?? '-'}</td>
-              <td>${row.address}</td>
+              <td>${districtAddress(row)}</td>
               <td>${row.phone}</td>
               <td>${row.price?.toLocaleString() ?? '0'}₮</td>
               <td>${row.goods ?? '-'}</td>
@@ -1688,6 +1761,7 @@ const handleExcelImport = (e: React.ChangeEvent<HTMLInputElement>) => {
     // Prepare data for Excel
     const excelData = selectedRows.map(row => ({
       'Дэлгүүр': row.merchant?.username ?? '-',
+      'Дүүрэг': districtLabel(row),
       'Хаяг': row.address,
       'Утас': row.phone,
       'Үнэ': row.price,
@@ -1732,6 +1806,30 @@ const handleExcelImport = (e: React.ChangeEvent<HTMLInputElement>) => {
           {drivers.map((driver) => (
             <Option key={driver.id} value={driver.id}>
               {driver.username}
+            </Option>
+          ))}
+        </Select>
+      </Modal>
+      <Modal
+        title="Дүүрэг солих"
+        visible={isDistrictModal}
+        onCancel={() => {
+          setIsDistrictModal(false);
+          setSelectDistrictId(null);
+        }}
+        onOk={handleDistrictChange}
+        okText="Хадгалах"
+        cancelText="Цуцлах"
+      >
+        <Select
+          style={{ width: '100%' }}
+          placeholder="Дүүрэг сонгох"
+          onChange={(value: number) => setSelectDistrictId(value)}
+          value={selectDistrictId}
+        >
+          {districts.map((district) => (
+            <Option key={district.id} value={district.id}>
+              {district.name}
             </Option>
           ))}
         </Select>
@@ -1847,6 +1945,15 @@ const handleExcelImport = (e: React.ChangeEvent<HTMLInputElement>) => {
     </Form.Item>
     <Form.Item name="address" label="Address">
       <Input />
+    </Form.Item>
+    <Form.Item name="dist_id" label="Дүүрэг" rules={[{ required: true, message: 'Дүүрэг сонгоно уу' }]}>
+      <Select placeholder="Дүүрэг сонгох">
+        {districts.map((district) => (
+          <Select.Option key={district.id} value={district.id}>
+            {district.name}
+          </Select.Option>
+        ))}
+      </Select>
     </Form.Item>
     <Form.Item name="price" label="Price" rules={[{ required: true, message: 'Please enter price' }]}>
       <Input type="number" />
