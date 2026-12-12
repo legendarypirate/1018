@@ -26,6 +26,11 @@ module.exports = (sequelize, Sequelize) => {
       type: Sequelize.BOOLEAN,
       defaultValue: false,
     },
+    is_good_back: {
+      type: Sequelize.BOOLEAN,
+      allowNull: false,
+      defaultValue: false,
+    },
     is_rural: {
       type: Sequelize.BOOLEAN,
       defaultValue: false,

@@ -845,6 +845,60 @@ exports.importExcelDeliveries = async (req, res) => {
   }
 };
 
+exports.toggleGoodBack = async (req, res) => {
+  const { delivery_ids } = req.body;
+
+  if (!Array.isArray(delivery_ids) || delivery_ids.length === 0) {
+    return res.status(400).json({
+      success: false,
+      message: "Хүргэлт сонгоно уу.",
+    });
+  }
+
+  try {
+    const deliveries = await Delivery.findAll({
+      where: { id: { [Op.in]: delivery_ids } },
+    });
+
+    if (deliveries.length === 0) {
+      return res.status(404).json({
+        success: false,
+        message: "Хүргэлт олдсонгүй.",
+      });
+    }
+
+    const notCancelled = deliveries.filter((d) => Number(d.status) !== 4);
+    if (notCancelled.length > 0) {
+      return res.status(400).json({
+        success: false,
+        message: "Зөвхөн цуцлагдсан хүргэлт дээр Бараа авсан гэж тэмдэглэнэ.",
+      });
+    }
+
+    const allGoodBack = deliveries.every((d) => Boolean(d.is_good_back));
+    const nextValue = !allGoodBack;
+
+    await Delivery.update(
+      { is_good_back: nextValue },
+      { where: { id: { [Op.in]: delivery_ids } } }
+    );
+
+    res.json({
+      success: true,
+      is_good_back: nextValue,
+      message: nextValue
+        ? "Бараа авсан гэж тэмдэглэлээ."
+        : "Бараа авсан тэмдэглэл цуцлагдлаа.",
+    });
+  } catch (error) {
+    console.error("Error toggling is_good_back:", error);
+    res.status(500).json({
+      success: false,
+      message: "Server error while updating good-back flag.",
+    });
+  }
+};
+
   
 // Retrieve all Categories from the database.
 exports.findAll = async (req, res) => {
@@ -862,6 +916,7 @@ exports.findAll = async (req, res) => {
     const phone = req.query.phone;
     const driverId = req.query.driver_id;
     const distId = req.query.dist_id; // Add district ID filter
+    const is_good_back = req.query.is_good_back;
 
     // Build WHERE clause
     const where = {
@@ -895,6 +950,17 @@ exports.findAll = async (req, res) => {
         ];
       } else {
         where.dist_id = parsedDistId;
+      }
+    }
+
+    if (is_good_back !== undefined) {
+      if (is_good_back === "false" || is_good_back === false) {
+        where[Op.and] = [
+          ...(where[Op.and] || []),
+          { [Op.or]: [{ is_good_back: false }, { is_good_back: null }] },
+        ];
+      } else if (is_good_back === "true" || is_good_back === true) {
+        where.is_good_back = true;
       }
     }
 

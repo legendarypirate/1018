@@ -140,6 +140,7 @@ interface Delivery {
   items?: Item[];
   is_paid: boolean;
   is_rural: boolean;
+  is_good_back?: boolean;
   dist_id?: number | null;
 }
 
@@ -276,6 +277,8 @@ export default function DeliveryPage() {
   const [quantity, setQuantity] = useState(1);
   const [productPrice, setProductPrice] = React.useState<number>(0);
   const [refreshKey, setRefreshKey] = useState(0);
+  const [goodsNotTakenFilter, setGoodsNotTakenFilter] = useState(false);
+  const [goodsNotTakenCount, setGoodsNotTakenCount] = useState<number | null>(null);
   const [realdriver, setRealdriver] = useState<{ id: number; username: string }[]>([]);
 const [isHistoryModal, setIsHistoryModal] = useState(false);
 const [deliveryHistory, setDeliveryHistory] = useState<DeliveryHistory[]>([]);
@@ -784,6 +787,31 @@ const handleDistrictFilterChange = (value: number | null) => {
     }
   }, [pullFromWarehouse, effectiveMerchantId]);
 
+  useEffect(() => {
+    if (!user) return;
+
+    let cancelled = false;
+    const loadCount = async () => {
+      try {
+        let url = `${process.env.NEXT_PUBLIC_API_URL}/api/delivery?page=1&limit=1&status_ids=4&is_good_back=false`;
+        if (isMerchant && user.id) {
+          url += `&merchant_id=${user.id}`;
+        }
+        const res = await fetch(url);
+        const json = await res.json();
+        if (!cancelled && json.success) {
+          setGoodsNotTakenCount(json.pagination?.total ?? 0);
+        }
+      } catch (error) {
+        console.error('Error fetching goods-not-taken count:', error);
+      }
+    };
+    loadCount();
+    return () => {
+      cancelled = true;
+    };
+  }, [user, isMerchant, refreshKey]);
+
   const handleDelete = () => {
     const selectedDeliveries = deliveryData.filter(item => selectedRowKeys.includes(item.id));
     const nonDeletable = selectedDeliveries.filter(item => item.status !== 1);
@@ -903,12 +931,19 @@ const handleDistrictFilterChange = (value: number | null) => {
         if(phoneFilter) {
           url += `&phone=${phoneFilter}`;
         }
-  
-        if (selectedStatuses.length > 0) {
-          url += `&status_ids=${selectedStatuses.join(',')}`;
+
+        const ignoreDates = Boolean(phoneFilter?.trim()) || goodsNotTakenFilter;
+        const statusIdsForQuery = goodsNotTakenFilter ? [4] : selectedStatuses;
+
+        if (statusIdsForQuery.length > 0) {
+          url += `&status_ids=${statusIdsForQuery.join(',')}`;
+        }
+
+        if (goodsNotTakenFilter) {
+          url += '&is_good_back=false';
         }
   
-        if (dateRange[0] && dateRange[1]) {
+        if (!ignoreDates && dateRange[0] && dateRange[1]) {
           url += `&start_date=${dateRange[0]}`;
           url += `&end_date=${dateRange[1]}`;
         }
@@ -935,7 +970,7 @@ const handleDistrictFilterChange = (value: number | null) => {
     };
   
     fetchAllData();
-  }, [pagination.current, pagination.pageSize, selectedStatuses, phoneFilter, dateRange, selectedMerchantId, driverFilter, districtFilter, refreshKey, statusIdsParam]);
+  }, [pagination.current, pagination.pageSize, selectedStatuses, phoneFilter, dateRange, selectedMerchantId, driverFilter, districtFilter, refreshKey, statusIdsParam, goodsNotTakenFilter]);
   
   
   const deliveryTableRows = useMemo((): DeliveryTableRow[] => {
@@ -1362,6 +1397,44 @@ const handleExcelImport = (e: React.ChangeEvent<HTMLInputElement>) => {
   };
   const hasPermission = (perm: string) => permissions.includes(perm);
 
+  const selectedDeliveriesForActions = useMemo(
+    () => deliveryData.filter((d) => selectedRowKeys.includes(d.id)),
+    [deliveryData, selectedRowKeys],
+  );
+  const canToggleGoodBack =
+    selectedDeliveriesForActions.length > 0 &&
+    selectedDeliveriesForActions.every((d) => Number(d.status) === 4);
+  const allSelectedGoodBack =
+    canToggleGoodBack &&
+    selectedDeliveriesForActions.every((d) => Boolean(d.is_good_back));
+
+  const handleToggleGoodBack = async () => {
+    if (selectedRowKeys.length === 0) {
+      toast.warning('Хамгийн багадаа нэг хүргэлт сонгоно уу');
+      return;
+    }
+    if (!canToggleGoodBack) {
+      toast.warning('Зөвхөн цуцлагдсан хүргэлт дээр Бараа авсан гэж тэмдэглэнэ');
+      return;
+    }
+    try {
+      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/delivery/toggle-good-back`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ delivery_ids: selectedRowKeys }),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.success) {
+        throw new Error(result.message || 'Бараа авсан тэмдэглэхэд алдаа гарлаа');
+      }
+      toast.success(result.message || 'Амжилттай өөрчлөгдлөө');
+      setRefreshKey((prev) => prev + 1);
+    } catch (error) {
+      const err = error as Error;
+      toast.error(err.message);
+    }
+  };
+
   const handleSaveAllocation = async () => {
     if (!selectedDriverId) {
       alert('Please select a driver!');
@@ -1471,6 +1544,22 @@ const handleExcelImport = (e: React.ChangeEvent<HTMLInputElement>) => {
                 </Badge>
               </button>
             ))}
+            <Button
+              type="button"
+              size="sm"
+              variant={goodsNotTakenFilter ? 'default' : 'outline'}
+              className={cn(
+                'h-7 shrink-0 rounded-full text-xs',
+                goodsNotTakenFilter && 'bg-amber-600 text-white hover:bg-amber-700',
+              )}
+              onClick={() => {
+                setGoodsNotTakenFilter((prev) => !prev);
+                setPagination((p) => ({ ...p, current: 1 }));
+              }}
+            >
+              Аваагүй бараа
+              {typeof goodsNotTakenCount === 'number' ? ` (${goodsNotTakenCount})` : ''}
+            </Button>
           </>
         ) : null}
       </MFilters>
@@ -1527,7 +1616,11 @@ const handleExcelImport = (e: React.ChangeEvent<HTMLInputElement>) => {
                 deliveryTableRows.map((record) => (
                   <MTableRow
                     key={record.key}
-                    className={record.delivery.is_paid ? 'paid-row' : undefined}
+                    className={cn(
+                      record.delivery.is_paid && 'paid-row',
+                      record.delivery.is_good_back &&
+                        'bg-emerald-300/72 hover:bg-emerald-300/85 dark:bg-emerald-900/35 dark:hover:bg-emerald-900/45',
+                    )}
                   >
                     {record.itemIndex === 0 ? (
                       <MTableCell rowSpan={record.itemCount} className="text-center align-middle">
@@ -1917,6 +2010,17 @@ const handleExcelImport = (e: React.ChangeEvent<HTMLInputElement>) => {
             disabled={selectedRowKeys.length === 0}
           >
             Төлөв солих
+          </Button>
+          <Button
+            type="button"
+            variant={allSelectedGoodBack ? 'default' : 'outline'}
+            className={
+              allSelectedGoodBack ? 'bg-green-600 text-white hover:bg-green-700' : undefined
+            }
+            onClick={handleToggleGoodBack}
+            disabled={!canToggleGoodBack}
+          >
+            Бараа авсан
           </Button>
           <Button
             type="button"

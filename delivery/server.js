@@ -56,6 +56,7 @@ db.sequelize
         `ALTER TABLE goods ADD COLUMN IF NOT EXISTS price DECIMAL(10, 2) NOT NULL DEFAULT 0`,
         `ALTER TABLE goods ADD COLUMN IF NOT EXISTS in_delivery INTEGER NOT NULL DEFAULT 0`,
         `ALTER TABLE goods ADD COLUMN IF NOT EXISTS delivered INTEGER NOT NULL DEFAULT 0`,
+        `ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS is_good_back BOOLEAN NOT NULL DEFAULT FALSE`,
       ];
       for (const sql of alters) {
         await db.sequelize.query(sql);
