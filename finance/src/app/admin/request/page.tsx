@@ -1,11 +1,31 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { Table, Button, Space, Drawer, Form, Input, Select, Modal, notification, Radio,InputNumber,Tag } from 'antd';
-import type { ColumnsType } from 'antd/es/table';
-import { EditOutlined, DeleteOutlined, CloseOutlined ,CheckCircleOutlined, CloseCircleOutlined } from '@ant-design/icons';
+import { toast } from 'sonner';
+import { CheckCircle, XCircle } from 'lucide-react';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Label } from '@/components/ui/label';
+import { cn } from '@/lib/utils';
+import {
+  AdminPage,
+  AdminActionButton,
+  AdminDrawer,
+} from '@/components/admin';
+import {
+  MInput,
+  MSelect,
+  MTable,
+  MTableBody,
+  MTableCell,
+  MTableHead,
+  MTableHeader,
+  MTableRow,
+  tableCardClass,
+} from '@/components/custom';
+import { Loader2 } from 'lucide-react';
 
-const { Option } = Select;
+const API = process.env.NEXT_PUBLIC_API_URL || '';
 
 interface Request {
   id: number;
@@ -17,18 +37,9 @@ interface Request {
   type: number;
   createdAt: string;
   updatedAt: string;
-  good: {
-    id: number;
-    name: string;
-  };
-  merchant: {
-    id: number;
-    username: string;
-  };
-  ware: {
-    id: number;
-    name: string;
-  };
+  good: { id: number; name: string };
+  merchant: { id: number; username: string };
+  ware: { id: number; name: string };
 }
 
 interface Good {
@@ -37,34 +48,72 @@ interface Good {
   name: string;
   merchant_id: number;
   ware_id: number;
-  createdAt: string;
-  updatedAt: string;
-  merchant: {
-    id: number;
-    username: string;
-  };
-  ware: {
-    id: number;
-    name: string;
-  };
 }
 
-export default function UsersPage() {
+type DrawerType = 'create' | 'in' | 'out';
+
+const TYPE_BADGE: Record<number, string> = {
+  1: 'border-green-600/30 bg-green-600/10 text-green-700 dark:text-green-400',
+  2: 'border-blue-600/30 bg-blue-600/10 text-blue-700 dark:text-blue-400',
+  3: 'border-orange-600/30 bg-orange-600/10 text-orange-700 dark:text-orange-400',
+};
+
+const STATUS_BADGE: Record<number, string> = {
+  1: 'border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-300',
+  2: 'border-green-600/30 bg-green-600/10 text-green-700 dark:text-green-400',
+  3: 'border-red-600/30 bg-red-600/10 text-red-700 dark:text-red-400',
+};
+
+function typeLabel(value: number) {
+  switch (value) {
+    case 1:
+      return 'Бараа үүсгэх';
+    case 2:
+      return 'Орлогдох';
+    case 3:
+      return 'Зарлагадах';
+    default:
+      return `Төрөл (${value})`;
+  }
+}
+
+function statusLabel(value: number) {
+  switch (value) {
+    case 1:
+      return 'Шинэ';
+    case 2:
+      return 'Зөвшөөрсөн';
+    case 3:
+      return 'Цуцалсан';
+    default:
+      return `Төлөв (${value})`;
+  }
+}
+
+const emptyForm = (merchantId: number | null) => ({
+  type: '1',
+  name: '',
+  amount: '',
+  good_id: '',
+  merchant_id: merchantId != null ? String(merchantId) : '',
+  ware_id: '',
+});
+
+export default function RequestPage() {
   const [request, setRequest] = useState<Request[]>([]);
   const [loading, setLoading] = useState(false);
   const [drawerVisible, setDrawerVisible] = useState(false);
-  const [form] = Form.useForm();
-  const [merchants, setMerchants] = useState([]);
-  const [wares, setWares] = useState([]);
-  const [selectedGood, setSelectedGood] = useState<Request | null>(null);
-  const [modalVisible, setModalVisible] = useState(false);
-  const [user, setUser] = useState<any>(null);
+  const [merchants, setMerchants] = useState<{ id: number; username: string }[]>([]);
+  const [wares, setWares] = useState<{ id: number; name: string }[]>([]);
+  const [user, setUser] = useState<{ role?: number; id?: number } | null>(null);
   const [username, setUsername] = useState<string | null>(null);
-  const [drawerType, setDrawerType] = useState<'create' | 'in' | 'out'>('create');
+  const [drawerType, setDrawerType] = useState<DrawerType>('create');
   const [goods, setGood] = useState<Good[]>([]);
+  const [submitting, setSubmitting] = useState(false);
+  const [form, setForm] = useState(emptyForm(null));
 
   const isMerchant = user?.role === 2;
-  const merchantId = isMerchant ? user?.id : null;
+  const merchantId = isMerchant ? user?.id ?? null : null;
 
   useEffect(() => {
     document.title = 'Агуулахын барааны хүсэлт';
@@ -76,8 +125,9 @@ export default function UsersPage() {
         const parsedUser = userData ? JSON.parse(userData) : null;
         setUser(parsedUser);
         setUsername(typeof window !== 'undefined' ? localStorage.getItem('username') : null);
+        setForm(emptyForm(parsedUser?.role === 2 ? parsedUser.id : null));
 
-        let goodsUrl = `${process.env.NEXT_PUBLIC_API_URL}/api/request`;
+        let goodsUrl = `${API}/api/request`;
         if (parsedUser?.role === 2) {
           goodsUrl += `?merchant_id=${parsedUser.id}`;
         }
@@ -88,13 +138,13 @@ export default function UsersPage() {
           setRequest(goodsResult.data);
         }
 
-        const userRes = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/user`);
+        const userRes = await fetch(`${API}/api/user`);
         const userResult = await userRes.json();
         if (userResult.success) {
-          setMerchants(userResult.data.filter((u: any) => u.role_id === 2));
+          setMerchants(userResult.data.filter((u: { role_id: number }) => u.role_id === 2));
         }
 
-        const wareRes = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/ware`);
+        const wareRes = await fetch(`${API}/api/ware`);
         const wareResult = await wareRes.json();
         if (wareResult.success) {
           setWares(wareResult.data);
@@ -106,16 +156,15 @@ export default function UsersPage() {
       }
     };
 
-    fetchInitialData();
+    void fetchInitialData();
   }, []);
 
   const fetchGoods = async () => {
     try {
-      let url = `${process.env.NEXT_PUBLIC_API_URL}/api/good`;
-      if (user?.role === 2) {
+      let url = `${API}/api/good`;
+      if (user?.role === 2 && user.id) {
         url += `?merchant_id=${user.id}`;
       }
-  
       const res = await fetch(url);
       const result = await res.json();
       if (result.success) {
@@ -125,304 +174,302 @@ export default function UsersPage() {
       console.error('Failed to fetch goods:', err);
     }
   };
-  
 
   const handleCreateGood = async () => {
     setDrawerVisible(true);
     setDrawerType('create');
-    form.setFieldsValue({ type: 1 });
+    setForm((f) => ({ ...f, type: '1' }));
     await fetchGoods();
   };
 
   const handleDrawerClose = () => {
     setDrawerVisible(false);
-    form.resetFields();
+    setForm(emptyForm(merchantId));
   };
 
-  const openNotification = (type: 'success' | 'error' | 'warning', messageText: string) => {
-    let backgroundColor = '#52c41a';
-    if (type === 'error') backgroundColor = '#ff4d4f';
-    else if (type === 'warning') backgroundColor = '#fa8c16';
-
-    notification.open({
-      message: null,
-      description: <div style={{ color: 'white' }}>{messageText}</div>,
-      duration: 4,
-      style: { backgroundColor, borderRadius: '4px' },
-      closeIcon: <CloseOutlined style={{ color: '#fff' }} />,
-    });
+  const onTypeChange = (type: string) => {
+    setForm((f) => ({ ...f, type }));
+    if (type === '1') setDrawerType('create');
+    else if (type === '2') {
+      setDrawerType('in');
+      void fetchGoods();
+    } else if (type === '3') {
+      setDrawerType('out');
+      void fetchGoods();
+    }
   };
 
- 
   const handleFormSubmit = async () => {
+    const typeNum = Number(form.type);
+    const payload: Record<string, unknown> = {
+      type: typeNum,
+      merchant_id: isMerchant ? Number(merchantId) : Number(form.merchant_id),
+      ware_id: Number(form.ware_id),
+      amount: Number(form.amount),
+    };
+    if (drawerType === 'create') {
+      payload.name = form.name.trim();
+    } else {
+      payload.good_id = Number(form.good_id);
+    }
+
+    setSubmitting(true);
     try {
-      const values = await form.validateFields();
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/request/stock`, {
+      const response = await fetch(`${API}/api/request/stock`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(values),
+        body: JSON.stringify(payload),
       });
 
       const result = await response.json();
       if (response.ok) {
         setRequest((prev) => [...prev, result.data]);
         handleDrawerClose();
+        toast.success('Амжилттай хадгаллаа');
       } else {
-        console.error('Failed to create good:', result.message);
+        toast.error(result.message || 'Амжилтгүй');
       }
     } catch (error) {
       console.error('Validation or request failed:', error);
+      toast.error('Алдаа гарлаа');
+    } finally {
+      setSubmitting(false);
     }
   };
 
-  const baseColumns: ColumnsType<Request> = [
-    {
-      title: 'Агуулах',
-      dataIndex: ['ware', 'name'],
-    },
-    {
-      title: 'Дэлгүүр',
-      dataIndex: ['merchant', 'username'],
-    },
-    {
-      title: 'Барааны нэр',
-      render: (_: any, record: Request) => {
-        if (record.type === 1) {
-          return record.name;
-        } else if ((record.type === 2 || record.type === 3) && record.good) {
-          return record.good.name;
-        } else {
-          return '-';
-        }
-      },
-    },
-    {
-      title: 'Тоо',
-      dataIndex: 'stock',
-    },
-    {
-      title: 'Төрөл',
-      dataIndex: 'type',
-      render: (value: number) => {
-        switch (value) {
-          case 1:
-            return <Tag color="green">Бараа үүсгэх</Tag>;
-          case 2:
-            return <Tag color="blue">Орлогдох</Tag>;
-          case 3:
-            return <Tag color="volcano">Зарлагадах</Tag>;
-          default:
-            return <Tag color="default">Төрөл ({value})</Tag>;
-        }
-      },
-    },
-    {
-      title: 'Төлөв',
-      dataIndex: 'status',
-      render: (value: number) => {
-        switch (value) {
-          case 1: return <Tag color="gold">Шинэ</Tag>;
-          case 2: return <Tag color="success">Зөвшөөрсөн</Tag>;
-          case 3: return <Tag color="red">Цуцалсан</Tag>;
-          default: return <Tag color="default">Төлөв ({value})</Tag>;
-        }
-      },
-    },
-  ];
-  
-  // 👇 Conditionally add the action column for admin role (role === 1)
-  const columns: ColumnsType<Request> = [
-    ...baseColumns,
-    ...(user?.role === 1
-      ? [{
-        title: 'Үйлдэл',
-        key: 'action',
-        render: (_: any, record: Request) => (
-          record.status === 1 ? (
-            <Space>
-              <Button
-                type="link"
-                icon={<CheckCircleOutlined style={{ color: 'green' }} />}
-                onClick={() => handleApprove(record.id)}
-              >
-                Зөвшөөрөх
-              </Button>
-              <Button
-                type="link"
-                danger
-                icon={<CloseCircleOutlined />}
-                onClick={() => handleDecline(record.id)}
-              >
-                Цуцлах
-              </Button>
-            </Space>
-          ) : null
-        ),
-      }
-      ]
-      : [])
-  ];
-  
   const handleApprove = async (id: number) => {
     try {
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/request/approve/${id}`, {
-        method: 'PUT',
-      });
+      const response = await fetch(`${API}/api/request/approve/${id}`, { method: 'PUT' });
       const result = await response.json();
       if (result.success) {
-        openNotification('success', 'Амжилттай зөвшөөрлөө');
-        setRequest((prev) =>
-          prev.map((req) => (req.id === id ? { ...req, status: 2 } : req))
-        );
+        toast.success('Амжилттай зөвшөөрлөө');
+        setRequest((prev) => prev.map((req) => (req.id === id ? { ...req, status: 2 } : req)));
       } else {
-        openNotification('error', result.message || 'Амжилтгүй');
+        toast.error(result.message || 'Амжилтгүй');
       }
     } catch (error) {
       console.error(error);
-      openNotification('error', 'Алдаа гарлаа');
+      toast.error('Алдаа гарлаа');
     }
   };
-  
+
   const handleDecline = async (id: number) => {
     try {
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/request/decline/${id}`, {
-        method: 'PUT',
-      });
+      const response = await fetch(`${API}/api/request/decline/${id}`, { method: 'PUT' });
       const result = await response.json();
       if (result.success) {
-        openNotification('error', 'Амжилттай цуцаллаа');
+        toast.message('Амжилттай цуцаллаа');
       } else {
-        openNotification('error', result.message || 'Амжилтгүй');
+        toast.error(result.message || 'Амжилтгүй');
       }
     } catch (error) {
       console.error(error);
-      openNotification('error', 'Алдаа гарлаа');
+      toast.error('Алдаа гарлаа');
     }
   };
-  
+
+  const goodName = (record: Request) => {
+    if (record.type === 1) return record.name;
+    if ((record.type === 2 || record.type === 3) && record.good) return record.good.name;
+    return '-';
+  };
+
   return (
-    <div>
-      <h1 style={{ marginBottom: 24 }}>Агуулахын бараа</h1>
-      <Space style={{ marginBottom: 16, width: '100%' }} wrap>
-        <Button type="primary" style={{ marginLeft: 'auto' }} onClick={handleCreateGood}>
-          + Хүсэлт үүсгэх
-        </Button>
-      </Space>
+    <AdminPage
+      title="Агуулахын бараа"
+      extra={<AdminActionButton onClick={() => void handleCreateGood()}>Хүсэлт үүсгэх</AdminActionButton>}
+    >
+      <div className={cn('overflow-auto', tableCardClass)}>
+        {loading ? (
+          <div className="flex justify-center py-16">
+            <Loader2 className="h-8 w-8 animate-spin text-neon" />
+          </div>
+        ) : (
+          <MTable>
+            <MTableHeader>
+              <MTableRow>
+                <MTableHead>Агуулах</MTableHead>
+                <MTableHead>Дэлгүүр</MTableHead>
+                <MTableHead>Барааны нэр</MTableHead>
+                <MTableHead>Тоо</MTableHead>
+                <MTableHead>Төрөл</MTableHead>
+                <MTableHead>Төлөв</MTableHead>
+                {user?.role === 1 ? <MTableHead>Үйлдэл</MTableHead> : null}
+              </MTableRow>
+            </MTableHeader>
+            <MTableBody>
+              {request.length === 0 ? (
+                <MTableRow>
+                  <MTableCell
+                    colSpan={user?.role === 1 ? 7 : 6}
+                    className="h-24 text-center text-muted-foreground"
+                  >
+                    Мэдээлэл байхгүй
+                  </MTableCell>
+                </MTableRow>
+              ) : (
+                request.map((record) => (
+                  <MTableRow key={record.id}>
+                    <MTableCell>{record.ware?.name}</MTableCell>
+                    <MTableCell>{record.merchant?.username}</MTableCell>
+                    <MTableCell>{goodName(record)}</MTableCell>
+                    <MTableCell>{record.stock}</MTableCell>
+                    <MTableCell>
+                      <Badge variant="outline" className={cn('font-normal', TYPE_BADGE[record.type])}>
+                        {typeLabel(record.type)}
+                      </Badge>
+                    </MTableCell>
+                    <MTableCell>
+                      <Badge variant="outline" className={cn('font-normal', STATUS_BADGE[record.status])}>
+                        {statusLabel(record.status)}
+                      </Badge>
+                    </MTableCell>
+                    {user?.role === 1 ? (
+                      <MTableCell>
+                        {record.status === 1 ? (
+                          <div className="flex gap-1">
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              className="text-green-600"
+                              onClick={() => void handleApprove(record.id)}
+                            >
+                              <CheckCircle className="mr-1 h-4 w-4" />
+                              Зөвшөөрөх
+                            </Button>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              className="text-destructive"
+                              onClick={() => void handleDecline(record.id)}
+                            >
+                              <XCircle className="mr-1 h-4 w-4" />
+                              Цуцлах
+                            </Button>
+                          </div>
+                        ) : null}
+                      </MTableCell>
+                    ) : null}
+                  </MTableRow>
+                ))
+              )}
+            </MTableBody>
+          </MTable>
+        )}
+      </div>
 
-      <Table columns={columns} dataSource={request} rowKey="id" loading={loading} />
-
-      <Drawer
-        title={drawerType === 'create' ? 'Бараа үүсгэх' : drawerType === 'in' ? 'Орлого нэмэх' : 'Зарлага хасах'}
-        width={400}
+      <AdminDrawer
+        open={drawerVisible}
         onClose={handleDrawerClose}
-        visible={drawerVisible}
-        bodyStyle={{ paddingBottom: 80 }}
+        title={
+          drawerType === 'create'
+            ? 'Бараа үүсгэх'
+            : drawerType === 'in'
+              ? 'Орлого нэмэх'
+              : 'Зарлага хасах'
+        }
+        onSubmit={handleFormSubmit}
+        submitLoading={submitting}
       >
-        <Form
-          layout="vertical"
-          form={form}
-          onFinish={handleFormSubmit}
-          initialValues={{ type: 1 }}
-          onValuesChange={(changedValues) => {
-            if (changedValues.type) {
-              switch (changedValues.type) {
-                case 1: setDrawerType('create'); break;
-                case 2: setDrawerType('in'); fetchGoods(); break;
-                case 3: setDrawerType('out'); fetchGoods(); break;
-              }
-            }
-          }}
-        >
-          <Form.Item name="type" label="Үйлдэл" rules={[{ required: true }]}>
-            <Radio.Group>
-              <Radio value={1}>Бараа үүсгэх</Radio>
-              <Radio value={2}>Орлого</Radio>
-              <Radio value={3}>Зарлага</Radio>
-            </Radio.Group>
-          </Form.Item>
+        <div className="space-y-4">
+          <div className="space-y-2">
+            <Label>Үйлдэл</Label>
+            <div className="flex flex-col gap-2">
+              {[
+                { value: '1', label: 'Бараа үүсгэх' },
+                { value: '2', label: 'Орлого' },
+                { value: '3', label: 'Зарлага' },
+              ].map((opt) => (
+                <label key={opt.value} className="flex cursor-pointer items-center gap-2 text-sm">
+                  <input
+                    type="radio"
+                    name="request-type"
+                    checked={form.type === opt.value}
+                    onChange={() => onTypeChange(opt.value)}
+                  />
+                  {opt.label}
+                </label>
+              ))}
+            </div>
+          </div>
 
           {drawerType === 'create' && (
             <>
-              <Form.Item name="name" label="Барааны нэр" rules={[{ required: true }]}>
-                <Input />
-              </Form.Item>
-              <Form.Item
-  name="amount"
-  label="Үлдэгдэл"
-  rules={[
-    { required: true, message: 'Үлдэгдэл оруулна уу' },
-    { type: 'number', min: 0, message: 'Үлдэгдэл 0-с их тоо байх ёстой' },
-  ]}
->
-  <InputNumber style={{ width: '100%' }} min={0} />
-</Form.Item>
+              <div className="space-y-2">
+                <Label>Барааны нэр</Label>
+                <MInput
+                  value={form.name}
+                  onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))}
+                />
+              </div>
+              <div className="space-y-2">
+                <Label>Үлдэгдэл</Label>
+                <MInput
+                  type="number"
+                  min={0}
+                  value={form.amount}
+                  onChange={(e) => setForm((f) => ({ ...f, amount: e.target.value }))}
+                />
+              </div>
             </>
           )}
 
           {(drawerType === 'in' || drawerType === 'out') && (
             <>
-              <Form.Item name="good_id" label="Бараа" rules={[{ required: true }]}>
-                <Select placeholder="Бараа сонгох">
-                  {goods.map((good: any) => (
-                    <Option key={good.id} value={good.id}>{good.name}</Option>
-                  ))}
-                </Select>
-              </Form.Item>
-              <Form.Item
-  name="amount"
-  label="Тоо хэмжээ"
-  rules={[
-    { required: true, message: 'Тоо хэмжээ оруулна уу' },
-    {
-      type: 'number',
-      min: 1,
-      message: 'Тоо хэмжээ эерэг тоо байх ёстой',
-    },
-  ]}
->
-  <InputNumber style={{ width: '100%' }} min={1} />
-</Form.Item>
+              <div className="space-y-2">
+                <Label>Бараа</Label>
+                <MSelect
+                  value={form.good_id || null}
+                  onValueChange={(v) => setForm((f) => ({ ...f, good_id: v ?? '' }))}
+                  placeholder="Бараа сонгох"
+                  options={goods.map((g) => ({ value: String(g.id), label: g.name }))}
+                />
+              </div>
+              <div className="space-y-2">
+                <Label>Тоо хэмжээ</Label>
+                <MInput
+                  type="number"
+                  min={1}
+                  value={form.amount}
+                  onChange={(e) => setForm((f) => ({ ...f, amount: e.target.value }))}
+                />
+              </div>
             </>
           )}
 
           {isMerchant ? (
             <>
-              <Form.Item label="Дэлгүүр">
-                <div style={{ padding: '4px 11px', border: '1px solid #d9d9d9', borderRadius: 2, backgroundColor: '#f5f5f5' }}>
-                  {username}
-                </div>
-              </Form.Item>
-              <Form.Item name="merchant_id" initialValue={merchantId} hidden>
-                <Input />
-              </Form.Item>
+              <div className="space-y-2">
+                <Label>Дэлгүүр</Label>
+                <div className="rounded-md border border-border bg-muted px-3 py-2 text-sm">{username}</div>
+              </div>
+              <input type="hidden" value={merchantId ?? ''} readOnly />
             </>
           ) : (
-            <Form.Item name="merchant_id" label="Дэлгүүр" rules={[{ required: true }]}>
-              <Select placeholder="Дэлгүүр сонгох">
-                {merchants.map((merchant: any) => (
-                  <Option key={merchant.id} value={merchant.id}>{merchant.username}</Option>
-                ))}
-              </Select>
-            </Form.Item>
+            <div className="space-y-2">
+              <Label>Дэлгүүр</Label>
+              <MSelect
+                value={form.merchant_id || null}
+                onValueChange={(v) => setForm((f) => ({ ...f, merchant_id: v ?? '' }))}
+                placeholder="Дэлгүүр сонгох"
+                options={merchants.map((m) => ({ value: String(m.id), label: m.username }))}
+              />
+            </div>
           )}
 
-          <Form.Item name="ware_id" label="Агуулах" rules={[{ required: true }]}>
-            <Select placeholder="Агуулах сонгох">
-              {wares.map((ware: any) => (
-                <Option key={ware.id} value={ware.id}>{ware.name}</Option>
-              ))}
-            </Select>
-          </Form.Item>
-
-          <Form.Item>
-            <Button type="primary" htmlType="submit" block>
-              Хадгалах
-            </Button>
-          </Form.Item>
-        </Form>
-      </Drawer>
-
-      
-    </div>
+          <div className="space-y-2">
+            <Label>Агуулах</Label>
+            <MSelect
+              value={form.ware_id || null}
+              onValueChange={(v) => setForm((f) => ({ ...f, ware_id: v ?? '' }))}
+              placeholder="Агуулах сонгох"
+              options={wares.map((w) => ({ value: String(w.id), label: w.name }))}
+            />
+          </div>
+        </div>
+      </AdminDrawer>
+    </AdminPage>
   );
 }

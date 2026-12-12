@@ -11,8 +11,21 @@ module.exports = (sequelize, Sequelize) => {
         type: Sequelize.INTEGER,
         defaultValue: 0
       },
+      in_delivery: {
+        type: Sequelize.INTEGER,
+        defaultValue: 0
+      },
+      delivered: {
+        type: Sequelize.INTEGER,
+        defaultValue: 0
+      },
       name: {
         type: Sequelize.STRING
+      },
+      price: {
+        type: Sequelize.DECIMAL(10, 2),
+        allowNull: false,
+        defaultValue: 0,
       },
      
     });

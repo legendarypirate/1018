@@ -1,35 +1,36 @@
 'use client';
 
-import React, { useState, useTransition, useEffect } from 'react';
-import { Layout, Menu, App, Spin, Dropdown, Avatar, MenuProps } from 'antd';
-import {
-  DashboardOutlined, UserOutlined, SettingOutlined, TruckOutlined, ShoppingCartOutlined,
-  AppstoreAddOutlined, BellOutlined, HomeOutlined, FileTextOutlined, KeyOutlined,
-  LogoutOutlined, BarChartOutlined, ShoppingOutlined
-} from '@ant-design/icons';
+import React, { useEffect, useState } from 'react';
+import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-
-const { Header, Sider, Content } = Layout;
-const { SubMenu } = Menu;
-
-interface MenuItemType {
-  key: string;
-  icon: React.ReactNode;
-  label: string;
-  permission?: string;
-  children?: MenuItemType[];
-}
-
-/* ------------------------ USER HELPERS ------------------------ */
+import { ChevronDown, LogOut, Menu, User } from 'lucide-react';
+import { toast } from 'sonner';
+import { cn } from '@/lib/utils';
+import { ADMIN_MENU, filterMenuByPermission, hasAccessToPath, type AdminMenuItem } from '@/config/admin-menu';
+import { Button } from '@/components/ui/button';
+import { ThemeToggle } from '@/components/theme-toggle';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet';
 
 function getUserPermissions(): string[] {
   try {
     const userStr = localStorage.getItem('user');
     if (!userStr) return [];
-    const user = JSON.parse(userStr);
-    return user.permissions || [];
-  } catch (e) {
-    console.error('Failed to parse user from localStorage', e);
+    return JSON.parse(userStr).permissions || [];
+  } catch {
     return [];
   }
 }
@@ -39,312 +40,212 @@ function getUserName(): string {
     const userStr = localStorage.getItem('user');
     if (!userStr) return 'Хэрэглэгч';
     const user = JSON.parse(userStr);
-    return user.name || 'Хэрэглэгч';
+    return user.username || user.name || 'Хэрэглэгч';
   } catch {
     return 'Хэрэглэгч';
   }
 }
 
-/* ------------------------ PERMISSION HELPERS ------------------------ */
-
-function hasPermission(permission: string, userPermissions: string[]): boolean {
-  if (!permission) return true;
-  return userPermissions.includes(permission);
+function navActive(pathname: string, key: string) {
+  return pathname === key || (key !== '/admin' && pathname.startsWith(`${key}/`));
 }
 
-function filterMenuByPermission(items: MenuItemType[], userPermissions: string[]): MenuItemType[] {
-  return items
-    .filter(item => hasPermission(item.permission || '', userPermissions))
-    .map(item => {
-      if (item.children) {
-        return { ...item, children: filterMenuByPermission(item.children, userPermissions) };
-      }
-      return item;
-    });
+function HeaderNavLink({ item, pathname }: { item: AdminMenuItem; pathname: string }) {
+  const Icon = item.icon;
+  const active = navActive(pathname, item.key);
+  return (
+    <Link
+      href={item.key}
+      className={cn(
+        'inline-flex shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium sm:text-sm',
+        active
+          ? 'bg-neon/10 text-neon'
+          : 'text-muted-foreground hover:bg-neon/10 hover:text-foreground',
+      )}
+    >
+      {Icon ? <Icon className="h-3.5 w-3.5 sm:h-4 sm:w-4" /> : null}
+      <span className="whitespace-nowrap">{item.label}</span>
+    </Link>
+  );
 }
 
-// Check if current route path is allowed for user
-function hasAccessToPath(pathname: string, menuItems: MenuItemType[], userPermissions: string[]): boolean {
-  for (const item of menuItems) {
-    if (item.key === pathname) {
-      if (!item.permission) return true;
-      return userPermissions.includes(item.permission);
-    }
-    if (item.children && hasAccessToPath(pathname, item.children, userPermissions)) {
-      return true;
-    }
-  }
-  return false;
+function HeaderNavGroup({ item, pathname }: { item: AdminMenuItem; pathname: string }) {
+  const Icon = item.icon;
+  const childActive = item.children?.some((c) => navActive(pathname, c.key));
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          variant="ghost"
+          size="sm"
+          className={cn(
+            'h-8 shrink-0 gap-1 px-2.5 text-xs sm:text-sm',
+            childActive && 'bg-primary/15 text-primary',
+          )}
+        >
+          {Icon ? <Icon className="h-3.5 w-3.5" /> : null}
+          {item.label}
+          <ChevronDown className="h-3.5 w-3.5 opacity-60" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="max-h-[70vh] overflow-y-auto">
+        {item.children?.map((child) => (
+          <DropdownMenuItem key={child.key} asChild>
+            <Link href={child.key} className={navActive(pathname, child.key) ? 'text-primary' : ''}>
+              {child.label}
+            </Link>
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
 }
 
-/* ------------------------ RENDER MENU ITEMS ------------------------ */
-
-const renderMenuItems = (items: MenuItemType[]) => {
-  return items.map(item => {
-    if (item.children && item.children.length > 0) {
-      return (
-        <SubMenu key={item.key} icon={item.icon} title={item.label}>
-          {renderMenuItems(item.children)}
-        </SubMenu>
-      );
-    }
-    
-    return (
-      <Menu.Item key={item.key} icon={item.icon}>
-        {item.label}
-      </Menu.Item>
-    );
-  });
-};
-
-/* ------------------------ MAIN LAYOUT COMPONENT ------------------------ */
+function MobileNav({ menu, pathname }: { menu: AdminMenuItem[]; pathname: string }) {
+  return (
+    <Sheet>
+      <SheetTrigger asChild>
+        <Button variant="outline" size="icon" className="h-8 w-8 lg:hidden">
+          <Menu className="h-4 w-4" />
+        </Button>
+      </SheetTrigger>
+      <SheetContent side="left" className="w-64 p-0">
+        <SheetHeader className="border-b border-border px-4 py-3">
+          <SheetTitle className="text-primary">1018</SheetTitle>
+        </SheetHeader>
+        <nav className="flex flex-col gap-0.5 p-2">
+          {menu.flatMap((item) =>
+            item.children?.length
+              ? item.children.map((child) => (
+                  <Link
+                    key={child.key}
+                    href={child.key}
+                    className={cn(
+                      'rounded-md px-3 py-2 text-sm',
+                      navActive(pathname, child.key) ? 'bg-primary/15 text-primary' : 'hover:bg-accent',
+                    )}
+                  >
+                    {child.label}
+                  </Link>
+                ))
+              : [
+                  <Link
+                    key={item.key}
+                    href={item.key}
+                    className={cn(
+                      'rounded-md px-3 py-2 text-sm',
+                      navActive(pathname, item.key) ? 'bg-primary/15 text-primary' : 'hover:bg-accent',
+                    )}
+                  >
+                    {item.label}
+                  </Link>,
+                ],
+          )}
+        </nav>
+      </SheetContent>
+    </Sheet>
+  );
+}
 
 export default function AdminLayout({ children }: { children: React.ReactNode }) {
-  const router = useRouter();
   const pathname = usePathname();
-  const [loading, setLoading] = useState(false);
-  const [isPending, startTransition] = useTransition();
-  const [userPermissions, setUserPermissions] = useState<string[]>([]);
-  const [userName, setUserName] = useState<string>('Хэрэглэгч');
-  const [filteredMenuItems, setFilteredMenuItems] = useState<MenuItemType[]>([]);
-  const [userDropdownOpen, setUserDropdownOpen] = useState(false);
-  const { modal, message: msg } = App.useApp();
+  const router = useRouter();
+  const [menu, setMenu] = useState<AdminMenuItem[]>([]);
+  const [userName, setUserName] = useState('Хэрэглэгч');
+  const [perms, setPerms] = useState<string[]>([]);
+  const [logoutOpen, setLogoutOpen] = useState(false);
 
   useEffect(() => {
-    const permissions = getUserPermissions();
-    setUserPermissions(permissions);
+    const p = getUserPermissions();
+    setPerms(p);
     setUserName(getUserName());
-    
-    /* ------------------------ MENU CONFIG ------------------------ */
-    const menuItems: MenuItemType[] = [
-      { key: '/admin', icon: <DashboardOutlined />, label: 'Хянах самбар', permission: 'dashboard:view_dashboard' },
-      { key: '/admin/delivery', icon: <TruckOutlined />, label: 'Хүргэлт', permission: 'delivery:view_delivery' },
-      { key: '/admin/order', icon: <ShoppingCartOutlined />, label: 'Татан авалт', permission: 'order:view_order' },
-      { key: '/admin/region', icon: <AppstoreAddOutlined />, label: 'Бүс', permission: 'region:view_region' },
-      { key: '/admin/notification', icon: <BellOutlined />, label: 'Масс мэдэгдэл', permission: 'notification:view_notification' },
-      {
-        key: 'good',
-        icon: <FileTextOutlined />,
-        label: 'Агуулахын бараа',
-        permission: 'good:view_good',
-        children: [
-          { key: '/admin/good', icon: <ShoppingOutlined />, label: 'Барааны жагсаалт', permission: 'good:view_good' },
-          { key: '/admin/request', icon: <BarChartOutlined />, label: 'Барааны хүсэлт', permission: 'good:view_good' },
-        ],
-      },
-      {
-        key: 'report',
-        icon: <FileTextOutlined />,
-        label: 'Тайлан',
-        permission: 'reports:view_reports',
-        children: [
-          { key: '/admin/report', icon: <FileTextOutlined />, label: 'Тайлан', permission: 'log:view_log' },
-          { key: '/admin/general', icon: <BarChartOutlined />, label: 'Ерөнхий тайлан', permission: 'reports:view_reports' },
-          { key: '/admin/summary', icon: <BarChartOutlined />, label: 'Тайлан жагсаалт', permission: 'reports:view_reports' },
-        ],
-      },
-      { key: '/admin/log', icon: <FileTextOutlined />, label: 'Үйлдлийн лог', permission: 'log:view_log' },
-      {
-        key: 'user',
-        icon: <FileTextOutlined />,
-        label: 'Хэрэглэгч',
-        permission: 'log:view_log',
-        children: [
-          { key: '/admin/user', icon: <UserOutlined />, label: 'Хэрэглэгч нар', permission: 'log:view_log' },
-          { key: '/admin/request', icon: <FileTextOutlined />, label: 'Ирсэн хүсэлтүүд', permission: 'log:view_log' },
-        ],
-      },
-      {
-        key: 'settings',
-        icon: <SettingOutlined />,
-        label: 'Тохиргоо',
-        permission: 'settings:view_settings',
-        children: [
-          { key: '/admin/status', label: 'Хүргэлтийн төлөвүүд', icon: <UserOutlined />, permission: 'status:view_status' },
-          { key: '/admin/role', label: 'Эрхийн зохицуулалт', icon: <KeyOutlined />, permission: 'role:view_role' },
-          { key: '/admin/warehouse', label: 'Агуулах бүртгэх', icon: <HomeOutlined />, permission: 'warehouse:view_warehouse' },
-        ],
-      },
-    ];
-
-    const filteredItems = filterMenuByPermission(menuItems, permissions);
-    setFilteredMenuItems(filteredItems);
+    setMenu(filterMenuByPermission(ADMIN_MENU, p));
   }, []);
 
-  /* ------------------------ ROUTE ACCESS CONTROL ------------------------ */
   useEffect(() => {
-    if (userPermissions.length === 0) return;
-    
-    // Recreate menuItems inside useEffect for access check
-    const menuItems: MenuItemType[] = [
-      { key: '/admin', icon: <DashboardOutlined />, label: 'Хянах самбар', permission: 'dashboard:view_dashboard' },
-      { key: '/admin/delivery', icon: <TruckOutlined />, label: 'Хүргэлт', permission: 'delivery:view_delivery' },
-      { key: '/admin/order', icon: <ShoppingCartOutlined />, label: 'Татан авалт', permission: 'order:view_order' },
-      { key: '/admin/region', icon: <AppstoreAddOutlined />, label: 'Бүс', permission: 'region:view_region' },
-      { key: '/admin/notification', icon: <BellOutlined />, label: 'Масс мэдэгдэл', permission: 'notification:view_notification' },
-      {
-        key: 'good',
-        icon: <FileTextOutlined />,
-        label: 'Агуулахын бараа',
-        permission: 'good:view_good',
-        children: [
-          { key: '/admin/good', icon: <ShoppingOutlined />, label: 'Барааны жагсаалт', permission: 'good:view_good' },
-          { key: '/admin/request', icon: <BarChartOutlined />, label: 'Барааны хүсэлт', permission: 'good:view_good' },
-        ],
-      },
-      {
-        key: 'report',
-        icon: <FileTextOutlined />,
-        label: 'Тайлан',
-        permission: 'reports:view_reports',
-        children: [
-          { key: '/admin/report', icon: <FileTextOutlined />, label: 'Тайлан', permission: 'log:view_log' },
-          { key: '/admin/general', icon: <BarChartOutlined />, label: 'Ерөнхий тайлан', permission: 'reports:view_reports' },
-          { key: '/admin/summary', icon: <BarChartOutlined />, label: 'Барааны тайлан', permission: 'reports:view_reports' },
-        ],
-      },
-      { key: '/admin/log', icon: <FileTextOutlined />, label: 'Үйлдлийн лог', permission: 'log:view_log' },
-      {
-        key: 'user',
-        icon: <FileTextOutlined />,
-        label: 'Хэрэглэгч',
-        permission: 'log:view_log',
-        children: [
-          { key: '/admin/user', icon: <UserOutlined />, label: 'Хэрэглэгч нар', permission: 'log:view_log' },
-          { key: '/admin/request', icon: <FileTextOutlined />, label: 'Ирсэн хүсэлтүүд', permission: 'log:view_log' },
-        ],
-      },
-      {
-        key: 'settings',
-        icon: <SettingOutlined />,
-        label: 'Тохиргоо',
-        permission: 'settings:view_settings',
-        children: [
-          { key: '/admin/status', label: 'Хүргэлтийн төлөвүүд', icon: <UserOutlined />, permission: 'status:view_status' },
-          { key: '/admin/role', label: 'Эрхийн зохицуулалт', icon: <KeyOutlined />, permission: 'role:view_role' },
-          { key: '/admin/warehouse', label: 'Агуулах бүртгэх', icon: <HomeOutlined />, permission: 'warehouse:view_warehouse' },
-        ],
-      },
-    ];
-
-    const allowed = hasAccessToPath(pathname, menuItems, userPermissions);
-
-    if (pathname.startsWith('/admin') && !allowed) {
-      msg.error('Танд энэ хуудас руу хандах эрх байхгүй!');
+    if (perms.length === 0) return;
+    if (pathname.startsWith('/admin') && !hasAccessToPath(pathname, ADMIN_MENU, perms)) {
+      toast.error('Танд энэ хуудас руу хандах эрх байхгүй!');
       router.push('/admin');
     }
-  }, [pathname, userPermissions, router]);
+  }, [pathname, perms, router]);
 
-  /* ------------------------ LOGOUT HANDLER ------------------------ */
-  const handleLogout = () => {
-    localStorage.removeItem('user');
-    localStorage.removeItem('token');
-    localStorage.removeItem('username');
-    msg.success('Амжилттай гарлаа');
+  const logout = () => {
+    const savedTheme = localStorage.getItem('finance-theme');
+    localStorage.clear();
+    if (savedTheme === 'light' || savedTheme === 'dark') {
+      localStorage.setItem('finance-theme', savedTheme);
+    }
+    toast.success('Амжилттай гарлаа');
     window.location.href = '/';
   };
 
-  const showLogoutConfirm = () => {
-    modal.confirm({
-      title: 'Та гарахдаа итгэлтэй байна уу?',
-      okText: 'Тийм',
-      cancelText: 'Үгүй',
-      centered: true,
-      width: 500,
-      onOk: handleLogout,
-    });
-  };
-
-  const onLogoutClick = () => {
-    setUserDropdownOpen(false);
-    setTimeout(() => showLogoutConfirm(), 50);
-  };
-
-  const userDropdownContent = (
-    <div style={{ minWidth: 200, padding: '4px 0' }}>
-      <div style={{ padding: '8px 12px', color: 'rgba(0,0,0,0.65)', cursor: 'default' }}>
-        Таны нэр: {userName}
-      </div>
-      <div style={{ borderTop: '1px solid #f0f0f0', margin: '4px 0' }} />
-      <button
-        type="button"
-        onClick={onLogoutClick}
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: 8,
-          width: '100%',
-          padding: '8px 12px',
-          border: 'none',
-          background: 'none',
-          cursor: 'pointer',
-          color: '#ff4d4f',
-          fontSize: 14,
-        }}
-      >
-        <LogoutOutlined /> Гарах
-      </button>
-    </div>
-  );
-
-  const handleMenuClick: MenuProps['onClick'] = (e) => {
-    if (e.key === '/admin/logout') return;
-    setLoading(true);
-    router.push(e.key);
-    setTimeout(() => setLoading(false), 500);
-  };
-
-  /* ------------------------ RENDER ------------------------ */
   return (
-    <Layout style={{ minHeight: '100vh' }}>
-      <Sider breakpoint="lg" collapsedWidth="0">
-        <div className="logo" style={{ color: 'white', padding: '16px', textAlign: 'center' }}>
-          1018
+    <div className="flex min-h-screen flex-col bg-background">
+      <header className="sticky top-0 z-40 border-b border-border bg-card/95 backdrop-blur supports-[backdrop-filter]:bg-card/80">
+        <div className="flex h-11 items-center gap-2 px-3 sm:px-4">
+          <MobileNav menu={menu} pathname={pathname} />
+          <Link href="/admin" className="shrink-0 text-sm font-bold tracking-wide text-primary sm:text-base">
+            1018
+          </Link>
+          <nav className="hidden min-w-0 flex-1 items-center gap-1 overflow-x-auto lg:flex [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            {menu.map((item) =>
+              item.children?.length ? (
+                <HeaderNavGroup key={item.key} item={item} pathname={pathname} />
+              ) : (
+                <HeaderNavLink key={item.key} item={item} pathname={pathname} />
+              ),
+            )}
+          </nav>
+          <div className="ml-auto flex shrink-0 items-center gap-1.5">
+            <ThemeToggle />
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-8 gap-1.5 border-border/60 bg-card px-2 hover:bg-muted"
+                >
+                  <User className="h-3.5 w-3.5" />
+                  <span className="hidden max-w-[100px] truncate sm:inline">{userName}</span>
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-48">
+                <DropdownMenuItem disabled className="text-xs text-muted-foreground">
+                  {userName}
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  className="text-destructive focus:text-destructive"
+                  onClick={() => setLogoutOpen(true)}
+                >
+                  <LogOut className="mr-2 h-4 w-4" />
+                  Гарах
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
         </div>
-        <Menu
-          theme="dark"
-          mode="inline"
-          selectedKeys={[pathname]}
-          onClick={handleMenuClick}
-        >
-          {renderMenuItems(filteredMenuItems)}
-        </Menu>
-      </Sider>
+      </header>
 
-      <Layout>
-        <Header
-          style={{
-            background: '#fff',
-            padding: '0 24px',
-            display: 'flex',
-            justifyContent: 'flex-end',
-            alignItems: 'center',
-          }}
-        >
-          <Dropdown
-            open={userDropdownOpen}
-            onOpenChange={setUserDropdownOpen}
-            dropdownRender={() => userDropdownContent}
-            trigger={['click']}
-            placement="bottomRight"
-            arrow
-          >
-            <Avatar
-              size="large"
-              style={{ cursor: 'pointer', backgroundColor: '#1890ff' }}
-              icon={<UserOutlined />}
-            />
-          </Dropdown>
-        </Header>
+      <main className="flex min-h-0 flex-1 flex-col px-3 py-3 sm:px-4 sm:py-4 md:px-6">{children}</main>
 
-        <Content style={{ margin: '24px 16px 0' }}>
-          <Spin spinning={loading || isPending} tip="Ачааллаж байна..." size="large">
-            <div style={{ padding: 24, background: '#fff', minHeight: 360 }}>
-              {children}
-            </div>
-          </Spin>
-        </Content>
-      </Layout>
-    </Layout>
+      <Dialog open={logoutOpen} onOpenChange={setLogoutOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Гарах уу?</DialogTitle>
+          </DialogHeader>
+          <p className="text-sm text-muted-foreground">Та системээс гарахдаа итгэлтэй байна уу?</p>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setLogoutOpen(false)}>
+              Үгүй
+            </Button>
+            <Button variant="destructive" onClick={logout}>
+              Тийм, гарах
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
   );
 }

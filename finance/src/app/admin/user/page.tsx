@@ -1,25 +1,30 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
+import { toast } from 'sonner';
+import { Label } from '@/components/ui/label';
+import { Button } from '@/components/ui/button';
 import {
-  Table,
-  Button,
-  Space,
-  Drawer,
-  Form,
-  Input,
-  Select,
-  App,
-} from 'antd';
-import type { ColumnsType } from 'antd/es/table';
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import {
-  EditOutlined,
-  DeleteOutlined,
-  ExclamationCircleOutlined,
-} from '@ant-design/icons';
+  AdminPage,
+  AdminToolbar,
+  AdminActionButton,
+  AdminTable,
+  AdminTableActions,
+  AdminDrawer,
+  AdminInput,
+} from '@/components/admin';
+import type { AdminTableColumn } from '@/components/admin/AdminTable';
+import { MInput, MSelect } from '@/components/custom';
 
-const { Option } = Select;
 const DRIVER_ROLE_ID = 3;
+const API = process.env.NEXT_PUBLIC_API_URL || '';
 
 interface User {
   id: number;
@@ -32,19 +37,27 @@ interface User {
   updatedAt: string;
 }
 
+const emptyForm = () => ({
+  username: '',
+  email: '',
+  phone: '',
+  role_id: '',
+  password: '',
+});
+
 export default function UsersPage() {
-  const { modal, message } = App.useApp();
   const [users, setUsers] = useState<User[]>([]);
   const [loading, setLoading] = useState(false);
   const [drawerVisible, setDrawerVisible] = useState(false);
-  const [form] = Form.useForm();
-
-  const apiBase = process.env.NEXT_PUBLIC_API_URL;
+  const [submitting, setSubmitting] = useState(false);
+  const [form, setForm] = useState(emptyForm);
+  const [deleteTarget, setDeleteTarget] = useState<User | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   const fetchData = async () => {
     setLoading(true);
     try {
-      const res = await fetch(`${apiBase}/api/user`);
+      const res = await fetch(`${API}/api/user`);
       const result = await res.json();
       if (result.success) {
         setUsers(
@@ -52,14 +65,14 @@ export default function UsersPage() {
             ...u,
             role_id: Number(u.role_id),
             is_active: u.is_active !== false,
-          }))
+          })),
         );
       } else {
-        message.error(result.message || 'Хэрэглэгч ачаалахад алдаа гарлаа');
+        toast.error(result.message || 'Хэрэглэгч ачаалахад алдаа гарлаа');
       }
     } catch (err) {
       console.error('Fetch error:', err);
-      message.error('Хэрэглэгч ачаалахад алдаа гарлаа');
+      toast.error('Хэрэглэгч ачаалахад алдаа гарлаа');
     } finally {
       setLoading(false);
     }
@@ -67,96 +80,100 @@ export default function UsersPage() {
 
   useEffect(() => {
     document.title = 'Хэрэглэгч';
-    fetchData();
+    void fetchData();
   }, []);
 
-  const handleDelete = (record: User) => {
-    modal.confirm({
-      title: 'Устгахдаа итгэлтэй байна уу?',
-      icon: <ExclamationCircleOutlined />,
-      content: `"${record.username}" устгах`,
-      okText: 'Тийм',
-      okType: 'danger',
-      cancelText: 'Үгүй',
-      onOk: async () => {
-        const res = await fetch(`${apiBase}/api/user/${record.id}`, {
-          method: 'DELETE',
-        });
-        const json = await res.json().catch(() => ({}));
-        if (!res.ok || !json.success) {
-          message.error(json.message || 'Устгахад алдаа гарлаа');
-          throw new Error(json.message || 'Delete failed');
-        }
-        message.success('Амжилттай устгалаа');
-        await fetchData();
-      },
-    });
-  };
-
-  const handleCreateUser = () => {
-    setDrawerVisible(true);
-  };
-
-  const handleDrawerClose = () => {
-    setDrawerVisible(false);
-    form.resetFields();
+  const handleDeleteConfirm = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    try {
+      const res = await fetch(`${API}/api/user/${deleteTarget.id}`, { method: 'DELETE' });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success) {
+        toast.error(json.message || 'Устгахад алдаа гарлаа');
+        return;
+      }
+      toast.success('Амжилттай устгалаа');
+      setDeleteTarget(null);
+      await fetchData();
+    } finally {
+      setDeleting(false);
+    }
   };
 
   const handleToggleActive = async (record: User, checked: boolean) => {
     setUsers((prev) =>
-      prev.map((u) =>
-        u.id === record.id ? { ...u, is_active: checked } : u
-      )
+      prev.map((u) => (u.id === record.id ? { ...u, is_active: checked } : u)),
     );
 
     try {
-      const res = await fetch(`${apiBase}/api/user/${record.id}/active`, {
+      const res = await fetch(`${API}/api/user/${record.id}/active`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ is_active: checked }),
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok || !json.success) {
-        message.error(json.message || 'Төлөв өөрчлөхөд алдаа гарлаа');
+        toast.error(json.message || 'Төлөв өөрчлөхөд алдаа гарлаа');
         await fetchData();
         return;
       }
-      message.success(checked ? 'Жолооч идэвхжлээ' : 'Жолооч идэвхгүй боллоо');
+      toast.success(checked ? 'Жолооч идэвхжлээ' : 'Жолооч идэвхгүй боллоо');
       await fetchData();
     } catch (err) {
       console.error(err);
-      message.error('Төлөв өөрчлөхөд алдаа гарлаа');
+      toast.error('Төлөв өөрчлөхөд алдаа гарлаа');
       await fetchData();
     }
   };
 
-  const handleFormSubmit = async () => {
-    try {
-      const values = await form.validateFields();
+  const handleDrawerClose = () => {
+    setDrawerVisible(false);
+    setForm(emptyForm());
+  };
 
-      const response = await fetch(`${apiBase}/api/user`, {
+  const handleFormSubmit = async () => {
+    if (!form.username.trim()) {
+      toast.error('Username оруулна уу');
+      return;
+    }
+    if (!form.role_id) {
+      toast.error('Role сонгоно уу');
+      return;
+    }
+    if (!form.password) {
+      toast.error('Please enter a password');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const response = await fetch(`${API}/api/user`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          ...values,
-          role_id: Number(values.role_id),
+          username: form.username.trim(),
+          email: form.email.trim() || undefined,
+          phone: form.phone.trim() || undefined,
+          role_id: Number(form.role_id),
+          password: form.password,
         }),
       });
 
       const result = await response.json();
 
       if (response.ok && result.success) {
-        message.success('Хэрэглэгч амжилттай үүслээ');
+        toast.success('Хэрэглэгч амжилттай үүслээ');
         await fetchData();
         handleDrawerClose();
       } else {
-        message.error(result.message || 'Алдаа гарлаа');
+        toast.error(result.message || 'Алдаа гарлаа');
       }
     } catch (error) {
       console.error('Validation or request failed:', error);
-      message.error('Хэлбэр буруу байна');
+      toast.error('Хэлбэр буруу байна');
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -168,132 +185,137 @@ export default function UsersPage() {
       return a.username.localeCompare(b.username);
     });
 
-  const columns: ColumnsType<User> = [
+  const roleLabel = (role_id: number) => {
+    const roles: Record<number, string> = {
+      1: 'admin',
+      2: 'customer',
+      3: 'driver',
+    };
+    return roles[Number(role_id)] || `Role ${role_id}`;
+  };
+
+  const columns: AdminTableColumn<User>[] = [
+    { key: 'username', title: 'Username', dataIndex: 'username' },
+    { key: 'email', title: 'Email', dataIndex: 'email' },
+    { key: 'phone', title: 'Phone', dataIndex: 'phone' },
     {
-      title: 'Username',
-      dataIndex: 'username',
-    },
-    {
-      title: 'Email',
-      dataIndex: 'email',
-    },
-    {
-      title: 'Phone',
-      dataIndex: 'phone',
-    },
-    {
+      key: 'role',
       title: 'Role',
-      dataIndex: 'role_id',
-      render: (role_id: number) => {
-        const roles: Record<number, string> = {
-          1: 'admin',
-          2: 'customer',
-          3: 'driver',
-        };
-        return roles[Number(role_id)] || `Role ${role_id}`;
-      },
+      render: (row) => roleLabel(row.role_id),
     },
     {
-      title: 'Төлөв',
       key: 'is_active',
-      render: (_, record) => {
+      title: 'Төлөв',
+      render: (record) => {
         if (Number(record.role_id) !== DRIVER_ROLE_ID) return '—';
         return (
-          <Space onClick={(e) => e.stopPropagation()}>
-            <Button
-              size="small"
-              danger={record.is_active}
-              type={record.is_active ? 'default' : 'primary'}
-              onClick={() => handleToggleActive(record, !record.is_active)}
-            >
-              {record.is_active ? 'Идэвхгүй болгох' : 'Идэвхжүүлэх'}
-            </Button>
-          </Space>
+          <Button
+            type="button"
+            size="sm"
+            variant={record.is_active ? 'outline' : 'default'}
+            onClick={() => handleToggleActive(record, !record.is_active)}
+          >
+            {record.is_active ? 'Идэвхгүй болгох' : 'Идэвхжүүлэх'}
+          </Button>
         );
       },
     },
     {
-      title: 'Actions',
       key: 'actions',
-      render: (_, record) => (
-        <Space>
-          <Button
-            type="link"
-            icon={<EditOutlined />}
-            onClick={() => alert(`Edit ${record.username}`)}
-          >
-            Edit
-          </Button>
-          <Button
-            type="link"
-            danger
-            icon={<DeleteOutlined />}
-            onClick={() => handleDelete(record)}
-          >
-            Delete
-          </Button>
-        </Space>
+      title: 'Actions',
+      render: (record) => (
+        <AdminTableActions
+          onEdit={() => toast.info(`Edit ${record.username} — удахгүй`)}
+          onDelete={() => setDeleteTarget(record)}
+        />
       ),
     },
   ];
 
   return (
-    <div>
-      <h1 style={{ marginBottom: 24 }}>Хэрэглэгч</h1>
-      <Space style={{ marginBottom: 16, width: '100%' }} wrap>
-        <Button
-          type="primary"
-          style={{ marginLeft: 'auto' }}
-          onClick={handleCreateUser}
-        >
-          + Хэрэглэгч үүсгэх
-        </Button>
-      </Space>
+    <AdminPage
+      title="Хэрэглэгч"
+      extra={
+        <AdminActionButton onClick={() => setDrawerVisible(true)}>Хэрэглэгч үүсгэх</AdminActionButton>
+      }
+    >
+      <AdminToolbar />
+      <AdminTable columns={columns} data={visibleUsers} rowKey="id" loading={loading} />
 
-      <Table
-        columns={columns}
-        dataSource={visibleUsers}
-        rowKey="id"
-        loading={loading}
-      />
-
-      <Drawer
-        title="Хэрэглэгч үүсгэх"
-        width={400}
-        onClose={handleDrawerClose}
+      <AdminDrawer
         open={drawerVisible}
-        bodyStyle={{ paddingBottom: 80 }}
+        onClose={handleDrawerClose}
+        title="Хэрэглэгч үүсгэх"
+        onSubmit={handleFormSubmit}
+        submitLoading={submitting}
       >
-        <Form layout="vertical" form={form} onFinish={handleFormSubmit}>
-          <Form.Item name="username" label="Username" rules={[{ required: true }]}>
-            <Input placeholder="Username" />
-          </Form.Item>
-          <Form.Item name="email" label="Email">
-            <Input placeholder="Email" />
-          </Form.Item>
-          <Form.Item name="phone" label="Phone">
-            <Input placeholder="Phone" />
-          </Form.Item>
-          <Form.Item name="role_id" label="Role" rules={[{ required: true }]}>
-            <Select placeholder="Select role">
-              <Option value={2}>Customer</Option>
-              <Option value={3}>Driver</Option>
-            </Select>
-          </Form.Item>
-          <Form.Item
-            name="password"
-            label="Password"
-            rules={[{ required: true, message: 'Please enter a password' }]}
-          >
-            <Input.Password placeholder="Password" />
-          </Form.Item>
-          <Form.Item>
-            <Button type="primary" htmlType="submit" block>
-              Хадгалах
+        <div className="space-y-4">
+          <div className="space-y-2">
+            <Label>Username</Label>
+            <MInput
+              value={form.username}
+              onChange={(e) => setForm((f) => ({ ...f, username: e.target.value }))}
+              placeholder="Username"
+            />
+          </div>
+          <div className="space-y-2">
+            <Label>Email</Label>
+            <MInput
+              value={form.email}
+              onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))}
+              placeholder="Email"
+            />
+          </div>
+          <div className="space-y-2">
+            <Label>Phone</Label>
+            <MInput
+              value={form.phone}
+              onChange={(e) => setForm((f) => ({ ...f, phone: e.target.value }))}
+              placeholder="Phone"
+            />
+          </div>
+          <div className="space-y-2">
+            <Label>Role</Label>
+            <MSelect
+              value={form.role_id || null}
+              onValueChange={(v) => setForm((f) => ({ ...f, role_id: v ?? '' }))}
+              placeholder="Select role"
+              options={[
+                { value: '2', label: 'Customer' },
+                { value: '3', label: 'Driver' },
+              ]}
+            />
+          </div>
+          <div className="space-y-2">
+            <Label>Password</Label>
+            <AdminInput
+              type="password"
+              value={form.password}
+              onChange={(e) => setForm((f) => ({ ...f, password: e.target.value }))}
+              placeholder="Password"
+            />
+          </div>
+        </div>
+      </AdminDrawer>
+
+      <Dialog open={!!deleteTarget} onOpenChange={(o) => !o && setDeleteTarget(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Устгахдаа итгэлтэй байна уу?</DialogTitle>
+            <p className="text-sm text-muted-foreground">
+              {deleteTarget ? `"${deleteTarget.username}" устгах` : ''}
+            </p>
+          </DialogHeader>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setDeleteTarget(null)}>
+              Үгүй
             </Button>
-          </Form.Item>
-        </Form>
-      </Drawer>
-    </div>
+            <Button type="button" variant="destructive" disabled={deleting} onClick={handleDeleteConfirm}>
+              Тийм
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </AdminPage>
   );
 }

@@ -3,6 +3,27 @@ const Request = db.requests;
 const User = db.users;
 const Ware = db.wares;
 const Good = db.goods;
+const Op = db.Sequelize.Op;
+
+async function findGoodByMerchantAndName(merchantId, name, excludeId = null) {
+  const normalized = String(name || "").trim();
+  const parsedMerchantId = parseInt(merchantId, 10);
+  if (!normalized || Number.isNaN(parsedMerchantId)) return null;
+
+  const where = {
+    merchant_id: parsedMerchantId,
+    [Op.and]: [
+      db.sequelize.where(
+        db.sequelize.fn("lower", db.sequelize.fn("trim", db.sequelize.col("name"))),
+        normalized.toLowerCase(),
+      ),
+    ],
+  };
+  if (excludeId != null) {
+    where.id = { [Op.ne]: excludeId };
+  }
+  return Good.findOne({ where });
+}
 
 
 exports.createRequest = async (req, res) => {
@@ -103,9 +124,19 @@ exports.create = (req, res) => {
   
       // Process based on type
       if (request.type === 1) {
-        // Type 1: Create new good
+        const goodName = String(request.name || "").trim();
+        const duplicate = await findGoodByMerchantAndName(
+          request.merchant_id,
+          goodName,
+        );
+        if (duplicate) {
+          return res.status(400).json({
+            success: false,
+            message: `Ижил нэртэй бараа аль хэдийн бүртгэгдсэн байна — "${duplicate.name}"`,
+          });
+        }
         await Good.create({
-          name: request.name,
+          name: goodName,
           stock: request.stock,
           merchant_id: request.merchant_id,
           ware_id: request.ware_id,

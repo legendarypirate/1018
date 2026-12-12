@@ -6,6 +6,7 @@ const Status = db.statuses;
 const Order = db.orders;
 const Good = db.goods;
 const DeliveryItem = db.delivery_items;
+const deliveryStock = require("../services/deliveryStock.service");
 const cloudinary = require('../config/cloudinary');
 const { ubDayRange, ubTodayRange, isYmd } = require("../utils/timezone");
 const { notifyDriver } = require("../services/fcm.service");
@@ -74,33 +75,118 @@ exports.status = async (req, res) => {
   if (!status_id || !Array.isArray(delivery_ids) || delivery_ids.length === 0) {
     return res.status(400).json({
       success: false,
-      message: "Driver ID and a list of delivery IDs are required.",
+      message: "Status ID and a list of delivery IDs are required.",
     });
   }
 
+  const newStatus = parseInt(status_id, 10);
+  if (Number.isNaN(newStatus)) {
+    return res.status(400).json({
+      success: false,
+      message: "Invalid status ID.",
+    });
+  }
+
+  const t = await db.sequelize.transaction();
+
   try {
-    // Bulk update the deliveries
-    await Delivery.update(
-      {
-        status: status_id,
-      },
-      {
-        where: {
-          id: delivery_ids,
-        },
-        fields: ["status"],
+    const deliveries = await Delivery.findAll({
+      where: { id: delivery_ids },
+      transaction: t,
+    });
+
+    if (deliveries.length === 0) {
+      await t.rollback();
+      return res.status(404).json({
+        success: false,
+        message: "Хүргэлт олдсонгүй.",
+      });
+    }
+
+    for (const delivery of deliveries) {
+      const previousStatus = Number(delivery.status);
+      const transitionError = deliveryStock.getAdminStatusTransitionError(
+        previousStatus,
+        newStatus,
+      );
+      if (transitionError) {
+        await t.rollback();
+        return res.status(400).json({
+          success: false,
+          message: `${transitionError} (ID: ${delivery.delivery_id || delivery.id})`,
+        });
       }
+    }
+
+    for (const delivery of deliveries) {
+      const previousStatus = Number(delivery.status);
+      const items = await DeliveryItem.findAll({
+        where: { delivery_id: delivery.id },
+        transaction: t,
+      });
+
+      if (deliveryStock.shouldRestoreToStock(newStatus, previousStatus)) {
+        const historyComment =
+          newStatus === 4
+            ? `Админ цуцалсан (Delivery ID: ${delivery.delivery_id})`
+            : `Админ хаягаар очсон гэж тэмдэглэсэн (Delivery ID: ${delivery.delivery_id})`;
+        await deliveryStock.restoreItemsToStock(
+          items,
+          delivery,
+          t,
+          historyComment,
+          newStatus,
+          previousStatus,
+        );
+      } else if (
+        deliveryStock.shouldReserveFromWarehouse(previousStatus, newStatus)
+      ) {
+        await deliveryStock.reserveItemsFromWarehouse(
+          items,
+          delivery,
+          t,
+          `Хүргэлт идэвхжүүлсэн (Delivery ID: ${delivery.delivery_id})`,
+          newStatus
+        );
+      } else if (
+        deliveryStock.shouldMarkAsDelivered(newStatus, previousStatus)
+      ) {
+        await deliveryStock.markItemsAsDelivered(items, delivery, t, {
+          previousStatus,
+        });
+      }
+
+      if (
+        newStatus === 3 &&
+        deliveryStock.shouldAutoMarkPaid(delivery.price)
+      ) {
+        await delivery.update({ is_paid: true }, { transaction: t });
+      }
+    }
+
+    await Delivery.update(
+      { status: newStatus },
+      { where: { id: delivery_ids }, transaction: t },
     );
+
+    await t.commit();
 
     res.json({
       success: true,
-      message: "Deliveries allocated and status updated successfully.",
+      message: "Delivery status updated successfully.",
     });
   } catch (error) {
-    console.error("Error allocating deliveries:", error);
+    await t.rollback();
+    console.error("Error updating delivery status:", error);
+    if (error.statusCode === 400) {
+      return res.status(400).json({
+        success: false,
+        message: error.message,
+      });
+    }
     res.status(500).json({
       success: false,
-      message: "Server error while allocating deliveries.",
+      message: "Server error while updating delivery status.",
     });
   }
 };
@@ -425,8 +511,39 @@ exports.create = async (req, res) => {
       { transaction: t }
     );
 
-    if (req.body.items && Array.isArray(req.body.items)) {
-      const itemsToInsert = req.body.items.map((item) => ({
+    const validItems = Array.isArray(req.body.items)
+      ? req.body.items.filter((item) => item && item.good_id)
+      : [];
+
+    if (validItems.length > 0) {
+      const stockValidationErrors = [];
+      for (const item of validItems) {
+        const quantity = item.quantity || 1;
+        const good = await db.goods.findByPk(item.good_id, { transaction: t });
+
+        if (!good) {
+          stockValidationErrors.push(`Бараа олдсонгүй (ID: ${item.good_id})`);
+          continue;
+        }
+
+        const currentStock = good.stock || 0;
+        if (currentStock < quantity) {
+          stockValidationErrors.push(
+            `"${good.name}" - Агуулахын үлдэгдэл хүрэлцэхгүй (Үлдэгдэл: ${currentStock}, Хүсэлт: ${quantity})`,
+          );
+        }
+      }
+
+      if (stockValidationErrors.length > 0) {
+        await t.rollback();
+        return res.status(400).json({
+          success: false,
+          message: "Агуулахын үлдэгдэл хүрэлцэхгүй",
+          errors: stockValidationErrors,
+        });
+      }
+
+      const itemsToInsert = validItems.map((item) => ({
         delivery_id: delivery.id,
         good_id: item.good_id,
         quantity: item.quantity || 1,
@@ -434,15 +551,36 @@ exports.create = async (req, res) => {
 
       await DeliveryItem.bulkCreate(itemsToInsert, { transaction: t });
 
-      // Reduce stock for each good
-      for (const item of req.body.items) {
+      for (const item of validItems) {
         const quantity = item.quantity || 1;
-        await db.goods.increment(
-          { stock: -quantity },
+        const good = await db.goods.findByPk(item.good_id, { transaction: t });
+        if (!good) continue;
+
+        const stockAfter = good.stock - quantity;
+        const inDeliveryAfter = (good.in_delivery || 0) + quantity;
+        const deliveredAfter = Number(good.delivered) || 0;
+
+        await good.update(
           {
-            where: { id: item.good_id },
-            transaction: t,
-          }
+            stock: stockAfter,
+            in_delivery: inDeliveryAfter,
+          },
+          { transaction: t },
+        );
+
+        await deliveryStock.recordGoodHistory(
+          {
+            goodId: item.good_id,
+            type: 3,
+            amount: quantity,
+            deliveryId: delivery.id,
+            comment: `Хүргэлт үүсгэсэн (Delivery ID: ${delivery.delivery_id})`,
+            stockAfter,
+            inDeliveryAfter,
+            deliveredAfter,
+            deliveryStatus: Number(delivery.status) || 1,
+          },
+          t,
         );
       }
     }
@@ -544,50 +682,60 @@ function resolveImportDistrict(item) {
 }
 
 exports.importExcelDeliveries = async (req, res) => {
+  const excelImport = require("../services/excelDeliveryImport.service");
   const { deliveries } = req.body;
 
+  if (!Array.isArray(deliveries) || deliveries.length === 0) {
+    return res.status(400).json({
+      success: false,
+      message: "Импортлох өгөгдөл хоосон байна.",
+    });
+  }
+
   try {
-    const results = [];
+    const { errors, prepared, missingGoodNames } =
+      await excelImport.prepareImport(deliveries);
 
-    for (const item of deliveries) {
-      // Convert merchantName to string to prevent SQL injection issues
-      const merchantName = String(item.merchantName || '').trim();
-      if (!merchantName) continue;
-
-      const merchant = await User.findOne({ 
-        where: { username: merchantName } 
-      });
-      
-      if (!merchant) {
-        console.log(`Merchant not found: ${merchantName}`);
-        continue;
+    if (errors.length > 0) {
+      const missingList = missingGoodNames || [];
+      let message = `Импорт амжилтгүй (${errors.length} алдаа)`;
+      if (missingList.length > 0) {
+        message += `. Олдоогүй бараа: ${missingList.join(", ")}`;
       }
-
-      const delivery_id = await generateDeliveryId();
-      const district = resolveImportDistrict(item);
-
-      const newDelivery = await Delivery.create({
-        delivery_id,
-        merchant_id: merchant.id,
-        phone: String(item.phone || ''),       // Ensure phone is string
-        address: String(item.address || ''),   // Address is separate from district
-        dist_id: district.dist_id,
-        is_rural: district.is_rural,
-        price: parseFloat(item.price) || 0,    // Parse price safely
-        comment: String(item.comment || ''),   // Ensure comment is string
-        goods: String(item.goods || ''),       // ✅ New field added
-        number: String(item.number || ''),       // ✅ New field added
-        status: 1,
-        driver_id: null,
+      return res.status(400).json({
+        success: false,
+        message,
+        errors,
+        missingGoodNames: missingList,
       });
-
-      results.push(newDelivery);
     }
 
-    res.status(200).json({ success: true, inserted: results.length });
+    const t = await db.sequelize.transaction();
+    try {
+      const results = await excelImport.commitImport(prepared, {
+        generateDeliveryId,
+        transaction: t,
+      });
+      await t.commit();
+      return res.status(200).json({ success: true, inserted: results.length });
+    } catch (err) {
+      await t.rollback();
+      console.error("Import transaction error:", err);
+      if (err.statusCode === 400) {
+        return res.status(400).json({
+          success: false,
+          message: err.message,
+          errors: [err.message],
+        });
+      }
+      throw err;
+    }
   } catch (err) {
-    console.error('Import error:', err);
-    res.status(500).json({ success: false, message: 'Failed to import deliveries.' });
+    console.error("Import error:", err);
+    res.status(500).json({
+      success: false,
+      message: err.message || "Failed to import deliveries.",
+    });
   }
 };
 
@@ -607,7 +755,45 @@ exports.importExcelDeliveries = async (req, res) => {
   const t = await db.sequelize.transaction();
 
   try {
-    // 🔹 Bulk update deliveries: assign driver and update status
+    const deliveries = await Delivery.findAll({
+      where: { id: delivery_ids },
+      transaction: t,
+    });
+
+    if (deliveries.length === 0) {
+      await t.rollback();
+      return res.status(404).json({
+        success: false,
+        message: "Хүргэлт олдсонгүй.",
+      });
+    }
+
+    for (const delivery of deliveries) {
+      const previousStatus = Number(delivery.status);
+      if (previousStatus === 3) {
+        await t.rollback();
+        return res.status(400).json({
+          success: false,
+          message: `Хүргэсэн хүргэлтийг жолоочид дахин хуваарилж болохгүй (ID: ${delivery.delivery_id || delivery.id})`,
+        });
+      }
+
+      const items = await DeliveryItem.findAll({
+        where: { delivery_id: delivery.id },
+        transaction: t,
+      });
+
+      if (deliveryStock.shouldReserveFromWarehouse(previousStatus, 2)) {
+        await deliveryStock.reserveItemsFromWarehouse(
+          items,
+          delivery,
+          t,
+          `Жолоочид хуваарилсан (Delivery ID: ${delivery.delivery_id})`,
+          2
+        );
+      }
+    }
+
     await Delivery.update(
       {
         driver_id,
@@ -619,13 +805,6 @@ exports.importExcelDeliveries = async (req, res) => {
         fields: ["driver_id", "status"],
       }
     );
-
-    // 🔹 Fetch deliveries to get merchant_id for each (for history)
-    const deliveries = await Delivery.findAll({
-      where: { id: delivery_ids },
-      attributes: ["id", "merchant_id"],
-      transaction: t,
-    });
 
     // 🔹 Create a history record for each delivery with status = 2
     const historyRecords = deliveries.map((d) => ({
@@ -726,31 +905,63 @@ exports.findAll = async (req, res) => {
       where.delivered_at = { [Op.between]: [start, end] };
     }
 
-    const { count, rows } = await Delivery.findAndCountAll({
+    const order = [["id", "DESC"]];
+
+    const count = await Delivery.count({
       where,
-      limit,
-      offset,
-      include: [
-        {
-          model: User,
-          as: 'merchant',
-          attributes: ['username'],
-        },
-        {
-          model: Status,
-          as: 'status_name',
-          attributes: ['status', 'color'],
-        },
-        {
-          model: User,
-          as: 'driver',
-          attributes: ['username'],
-        },
-      ],
-      order: [['id', 'DESC']],
+      distinct: true,
+      col: "id",
     });
 
-    const formattedDeliveries = rows.map(delivery => delivery.toJSON());
+    const idRows = await Delivery.findAll({
+      where,
+      attributes: ["id"],
+      order,
+      limit,
+      offset,
+      raw: true,
+    });
+    const ids = idRows.map((row) => row.id);
+
+    const fetchedRows =
+      ids.length === 0
+        ? []
+        : await Delivery.findAll({
+            where: { id: { [Op.in]: ids } },
+            include: [
+              {
+                model: User,
+                as: "merchant",
+                attributes: ["username"],
+              },
+              {
+                model: Status,
+                as: "status_name",
+                attributes: ["status", "color"],
+              },
+              {
+                model: User,
+                as: "driver",
+                attributes: ["username"],
+              },
+              {
+                model: DeliveryItem,
+                as: "items",
+                include: [
+                  {
+                    model: Good,
+                    as: "good",
+                    attributes: ["name"],
+                  },
+                ],
+              },
+            ],
+            order,
+          });
+
+    const byId = new Map(fetchedRows.map((row) => [row.id, row]));
+    const rows = ids.map((id) => byId.get(id)).filter(Boolean);
+    const formattedDeliveries = rows.map((delivery) => delivery.toJSON());
 
     res.status(200).json({
       success: true,
@@ -898,66 +1109,173 @@ exports.findOne = async (req, res) => {
 };
 
 
-// Update a Categories by the id in the request
-exports.update = (req, res) => {
+exports.update = async (req, res) => {
   const id = req.params.id;
+  const hasItems = Array.isArray(req.body.items);
 
-  // Validate request (ensure at least one field is provided)
-  if (!req.body.phone && !req.body.address && !req.body.price && !req.body.goods && !req.body.number && !req.body.comment && req.body.dist_id == null) {
+  if (
+    !req.body.phone &&
+    !req.body.address &&
+    req.body.price == null &&
+    !req.body.goods &&
+    !req.body.number &&
+    !req.body.comment &&
+    req.body.dist_id == null &&
+    !hasItems
+  ) {
     return res.status(400).json({
       success: false,
       message: "Request body cannot be empty. At least one field is required.",
     });
   }
 
-  // Prepare the data for updating
-  const updateData = {
-    phone: req.body.phone || null,
-    address: req.body.address || null,
-    price: req.body.price || null,
-    goods: req.body.goods || null,
-    number: req.body.number || null,
-    comment: req.body.comment || null,
-  };
+  const t = await db.sequelize.transaction();
 
-  if (req.body.dist_id !== undefined && req.body.dist_id !== null && req.body.dist_id !== '') {
-    const distId = parseInt(req.body.dist_id, 10);
-    if (!Number.isNaN(distId)) {
-      updateData.dist_id = distId;
-      updateData.is_rural = distId === 7 || req.body.is_rural === true;
+  try {
+    const delivery = await Delivery.findByPk(id, { transaction: t });
+    if (!delivery) {
+      await t.rollback();
+      return res.status(404).json({ success: false, message: "Delivery not found." });
     }
-  }
 
-  // Remove null or undefined values from updateData
-  Object.keys(updateData).forEach(key => {
-    if (updateData[key] === null || updateData[key] === undefined) {
-      delete updateData[key];
+    const updateData = {};
+    if (req.body.phone !== undefined) updateData.phone = req.body.phone;
+    if (req.body.address !== undefined) updateData.address = req.body.address;
+    if (req.body.price !== undefined && req.body.price !== null) {
+      updateData.price = req.body.price;
     }
-  });
+    if (req.body.goods !== undefined) updateData.goods = req.body.goods;
+    if (req.body.number !== undefined) updateData.number = req.body.number;
+    if (req.body.comment !== undefined) updateData.comment = req.body.comment;
 
-  // Update the delivery entry in the database
-  Delivery.update(updateData, { where: { id: id } })
-    .then((num) => {
-      if (num[0] === 1) {
-        return Delivery.findByPk(id); // Fetch the updated delivery
-      } else {
-        throw new Error("Delivery not found or no changes were made.");
+    if (req.body.dist_id !== undefined && req.body.dist_id !== null && req.body.dist_id !== "") {
+      const distId = parseInt(req.body.dist_id, 10);
+      if (!Number.isNaN(distId)) {
+        updateData.dist_id = distId;
+        updateData.is_rural = distId === 7 || req.body.is_rural === true;
       }
-    })
-    .then((updatedDelivery) => {
-      res.json({
-        success: true,
-        message: "Delivery was updated successfully.",
-        data: updatedDelivery,
+    }
+
+    if (hasItems) {
+      const validItems = req.body.items.filter((item) => item && item.good_id);
+      const names = [];
+      let totalQty = 0;
+      for (const item of validItems) {
+        const qty = Number(item.quantity) || 1;
+        totalQty += qty;
+        const good = await Good.findByPk(item.good_id, { transaction: t });
+        if (good?.name) names.push(good.name);
+      }
+      updateData.goods = names.length > 0 ? names.join(", ") : req.body.goods ?? delivery.goods;
+      updateData.number = totalQty > 0 ? String(totalQty) : req.body.number ?? delivery.number;
+
+      const existingItems = await DeliveryItem.findAll({
+        where: { delivery_id: id },
+        transaction: t,
       });
-    })
-    .catch((err) => {
-      res.status(500).json({
-        success: false,
-        message: "Error updating delivery with id=" + id,
-        error: err.message,
-      });
+
+      if (existingItems.length > 0) {
+        await deliveryStock.restoreItemsToStock(
+          existingItems,
+          delivery,
+          t,
+          `Хүргэлт засварласан (хуучин бараа буцаах, Delivery ID: ${delivery.delivery_id})`,
+        );
+        await DeliveryItem.destroy({ where: { delivery_id: id }, transaction: t });
+      }
+
+      if (validItems.length > 0) {
+        const stockValidationErrors = [];
+        for (const item of validItems) {
+          const quantity = item.quantity || 1;
+          const good = await Good.findByPk(item.good_id, { transaction: t });
+          if (!good) {
+            stockValidationErrors.push(`Бараа олдсонгүй (ID: ${item.good_id})`);
+            continue;
+          }
+          const currentStock = good.stock || 0;
+          if (currentStock < quantity) {
+            stockValidationErrors.push(
+              `"${good.name}" - Агуулахын үлдэгдэл хүрэлцэхгүй (Үлдэгдэл: ${currentStock}, Хүсэлт: ${quantity})`,
+            );
+          }
+        }
+
+        if (stockValidationErrors.length > 0) {
+          await t.rollback();
+          return res.status(400).json({
+            success: false,
+            message: "Агуулахын үлдэгдэл хүрэлцэхгүй",
+            errors: stockValidationErrors,
+          });
+        }
+
+        const itemsToInsert = validItems.map((item) => ({
+          delivery_id: delivery.id,
+          good_id: item.good_id,
+          quantity: item.quantity || 1,
+        }));
+
+        await DeliveryItem.bulkCreate(itemsToInsert, { transaction: t });
+
+        for (const item of validItems) {
+          const quantity = item.quantity || 1;
+          const good = await Good.findByPk(item.good_id, { transaction: t });
+          if (!good) continue;
+
+          const stockAfter = good.stock - quantity;
+          const inDeliveryAfter = (good.in_delivery || 0) + quantity;
+          const deliveredAfter = Number(good.delivered) || 0;
+
+          await good.update(
+            { stock: stockAfter, in_delivery: inDeliveryAfter },
+            { transaction: t },
+          );
+
+          await deliveryStock.recordGoodHistory(
+            {
+              goodId: item.good_id,
+              type: 3,
+              amount: quantity,
+              deliveryId: delivery.id,
+              comment: `Хүргэлт засварласан (Delivery ID: ${delivery.delivery_id})`,
+              stockAfter,
+              inDeliveryAfter,
+              deliveredAfter,
+              deliveryStatus: Number(delivery.status) || 1,
+            },
+            t,
+          );
+        }
+      }
+    }
+
+    await delivery.update(updateData, { transaction: t });
+    await t.commit();
+
+    const updatedDelivery = await Delivery.findByPk(id, {
+      include: [
+        {
+          model: DeliveryItem,
+          as: "items",
+          include: [{ model: Good, as: "good", attributes: ["name"] }],
+        },
+      ],
     });
+
+    res.json({
+      success: true,
+      message: "Delivery was updated successfully.",
+      data: updatedDelivery,
+    });
+  } catch (err) {
+    await t.rollback();
+    res.status(500).json({
+      success: false,
+      message: "Error updating delivery with id=" + id,
+      error: err.message,
+    });
+  }
 };
 
 exports.infoupdate = (req, res) => {
@@ -1038,13 +1356,57 @@ exports.delete = (req, res) => {
 
 exports.deleteMultiple = async (req, res) => {
   const { ids } = req.body;
+  const t = await db.sequelize.transaction();
+
   try {
+    if (!Array.isArray(ids) || ids.length === 0) {
+      await t.rollback();
+      return res.status(400).json({
+        success: false,
+        message: "Delivery IDs are required.",
+      });
+    }
+
+    const deliveries = await Delivery.findAll({
+      where: { id: ids },
+      transaction: t,
+    });
+
+    if (deliveries.length !== ids.length) {
+      await t.rollback();
+      return res.status(404).json({
+        success: false,
+        message: "Зарим хүргэлт олдсонгүй.",
+      });
+    }
+
+    for (const delivery of deliveries) {
+      const items = await DeliveryItem.findAll({
+        where: { delivery_id: delivery.id },
+        transaction: t,
+      });
+
+      if (deliveryStock.shouldRestoreOnDelete(delivery.status)) {
+        await deliveryStock.restoreItemsToStock(
+          items,
+          delivery,
+          t,
+          `Админ устгасан (Delivery ID: ${delivery.delivery_id})`,
+          4,
+          Number(delivery.status),
+        );
+      }
+    }
+
     await Delivery.update(
       { is_deleted: true },
-      { where: { id: ids } }
+      { where: { id: ids }, transaction: t }
     );
+
+    await t.commit();
     res.json({ success: true });
   } catch (err) {
+    await t.rollback();
     res.status(500).json({ success: false, message: err.message });
   }
 };

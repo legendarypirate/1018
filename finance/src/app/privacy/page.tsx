@@ -7,7 +7,9 @@ export default function PrivacyPolicyPage() {
       <h1 className="text-3xl font-bold mb-4">Privacy Policy for 1018 Shop</h1>
 
       <p className="mb-4">
-        This Privacy Policy describes how <strong>1018 Shop LLC</strong> ("we", "us", or "our") collects, uses, and protects personal information when you use the <strong>1018 Shop</strong> mobile application.
+        This Privacy Policy describes how <strong>1018 Shop LLC</strong> (we, us, or our) collects,
+        uses, and protects personal information when you use the <strong>1018 Shop</strong> mobile
+        application.
       </p>
 
       <h2 className="text-2xl font-semibold mt-6 mb-2">1. Information We Collect</h2>

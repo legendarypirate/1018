@@ -15,6 +15,7 @@ exports.create = (req, res) => {
   // Create a Categories
   const newStat = {
     status: req.body.status,
+    color: req.body.color ? String(req.body.color).trim() : "#1890ff",
   };
 
   // Save Categories in the database
@@ -51,68 +52,65 @@ exports.findAll = async (req, res) => {
 
 
 
-// Find a single Categories with an id
-exports.findOne = (req, res) => {
+exports.findOne = async (req, res) => {
   const id = req.params.id;
-
-  category.findByPk(id)
-    .then(data => {
-      if (data) {
-        res.send(data);
-      } else {
-        res.status(404).send({
-          message: `Cannot find category with id=${id}.`
-        });
-      }
-    })
-    .catch(err => {
-      res.status(500).send({
-        message: "Error retrieving category with id=" + id
+  try {
+    const data = await Status.findByPk(id);
+    if (!data) {
+      return res.status(404).json({
+        success: false,
+        message: `Cannot find status with id=${id}.`,
       });
+    }
+    res.json({ success: true, data });
+  } catch (err) {
+    res.status(500).json({
+      success: false,
+      message: "Error retrieving status with id=" + id,
+      error: err.message,
     });
+  }
 };
 
-// Update a Categories by the id in the request
-exports.update = (req, res) => {
+exports.update = async (req, res) => {
   const id = req.params.id;
 
-  // Validate request (ensure at least one field is provided)
-  if (!req.body.brand && !req.body.nature) {
+  if (!req.body.status && !req.body.color) {
     return res.status(400).json({
       success: false,
-      message: "Request body cannot be empty. At least brand or nature is required.",
+      message: "Request body cannot be empty. status or color is required.",
     });
   }
 
-  // Prepare the data for updating
-  const updateData = {
-    brand: req.body.brand || null,
-    nature: req.body.nature || null,
-  };
+  const updateData = {};
+  if (req.body.status !== undefined) {
+    updateData.status = String(req.body.status).trim();
+  }
+  if (req.body.color !== undefined) {
+    updateData.color = String(req.body.color).trim();
+  }
 
-  // Update the category entry in the database
-  category.update(updateData, { where: { id: id } })
-    .then((num) => {
-      if (num[0] === 1) {
-        return category.findByPk(id); // Fetch the updated category
-      } else {
-        throw new Error("Category not found or no changes were made.");
-      }
-    })
-    .then((updatedCategory) => {
-      res.json({
-        success: true,
-        message: "Category was updated successfully.",
-        data: updatedCategory,
-      });
-    })
-    .catch((err) => {
-      res.status(500).json({
+  try {
+    const [num] = await Status.update(updateData, { where: { id } });
+    if (num !== 1) {
+      return res.status(404).json({
         success: false,
-        message: "Error updating category with id=" + id,
-        error: err.message,
+        message: "Status not found or no changes were made.",
       });
+    }
+    const updated = await Status.findByPk(id);
+    res.json({
+      success: true,
+      message: "Status was updated successfully.",
+      data: updated,
     });
+  } catch (err) {
+    res.status(500).json({
+      success: false,
+      message: "Error updating status with id=" + id,
+      error: err.message,
+    });
+  }
 };
 
 
@@ -167,28 +165,25 @@ exports.infoupdate = (req, res) => {
 };
 
 
-// Delete a category with the specified id in the request
-exports.delete = (req, res) => {
+exports.delete = async (req, res) => {
   const id = req.params.id;
-
-  category.destroy({
-    where: { id: id }
-  })
-    .then(num => {
-      if (num == 1) {
-        res.json({ success: true, message: "Category was deleted successfully!" });
-
-      } else {
-        res.send({
-          message: `Cannot delete Categories with id=${id}. Maybe category was not found!`
-        });
-      }
-    })
-    .catch(err => {
-      res.status(500).send({
-        message: "Could not delete category with id=" + id
+  try {
+    const num = await Status.destroy({ where: { id } });
+    if (num === 1) {
+      res.json({ success: true, message: "Status was deleted successfully!" });
+    } else {
+      res.status(404).json({
+        success: false,
+        message: `Cannot delete status with id=${id}.`,
       });
+    }
+  } catch (err) {
+    res.status(500).json({
+      success: false,
+      message: "Could not delete status with id=" + id,
+      error: err.message,
     });
+  }
 };
 
 // Delete all Tutorials from the database.

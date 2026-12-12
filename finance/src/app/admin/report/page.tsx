@@ -1,25 +1,27 @@
 'use client';
 
 import React, { useState, useEffect, useMemo } from 'react';
+import { toast } from 'sonner';
+import dayjs from 'dayjs';
+import { Download, Printer } from 'lucide-react';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { cn } from '@/lib/utils';
+import { AdminDrawer } from '@/components/admin';
 import {
-  Table,
-  Button,
-  Select,
-  DatePicker,
-  notification,
-  Drawer,
-  Typography,
-  Space,
-  Checkbox,
-  Tag,
-} from 'antd';
-import type { ColumnsType } from 'antd/es/table';
-import dayjs, { Dayjs } from 'dayjs';
-import { CloseOutlined, DownloadOutlined, PrinterOutlined } from '@ant-design/icons';
+  MCheckbox,
+  MDatepicker,
+  MSelect,
+  MTable,
+  MTableBody,
+  MTableCell,
+  MTableHead,
+  MTableHeader,
+  MTableRow,
+  tableCardClass,
+} from '@/components/custom';
+import { Loader2 } from 'lucide-react';
 import * as XLSX from 'xlsx';
-
-const { RangePicker } = DatePicker;
-const { Text } = Typography;
 
 interface Delivery {
   id: number;
@@ -86,142 +88,21 @@ const getStatusMeta = (record: Delivery) => {
   };
 };
 
+const STATUS_COLOR_MAP: Record<string, string> = {
+  green: '#52c41a',
+  red: '#ff4d4f',
+  orange: '#fa8c16',
+  default: '#8c8c8c',
+};
+
 const StatusBadge = ({ record }: { record: Delivery }) => {
   const { label, color } = getStatusMeta(record);
-  return <Tag color={color}>{label}</Tag>;
-};
-
-const buildSummaryColumns = (showSalary: boolean): ColumnsType<ReportRow> => {
-  const columns: ColumnsType<ReportRow> = [
-    {
-      title: 'Огноо',
-      dataIndex: 'dateRange',
-      key: 'dateRange',
-    },
-    {
-      title: 'Жолооч',
-      dataIndex: 'driverName',
-      key: 'driverName',
-      render: (name: string) => (
-        <span style={{ color: '#1677ff', fontWeight: 500 }}>{name}</span>
-      ),
-    },
-    {
-      title: 'Нийт хүргэлт',
-      dataIndex: 'totalDeliveries',
-      key: 'totalDeliveries',
-      render: (value: number) => value.toLocaleString(),
-    },
-    {
-      title: 'Нийт тооцоо',
-      dataIndex: 'totalPrice',
-      key: 'totalPrice',
-      render: (value: number) => value.toLocaleString() + ' ₮',
-    },
-  ];
-
-  if (showSalary) {
-    columns.push(
-      {
-        title: 'Цалин',
-        dataIndex: 'salary',
-        key: 'salary',
-        render: (value: number) => value.toLocaleString() + ' ₮',
-      },
-      {
-        title: 'Зөрүү',
-        dataIndex: 'difference',
-        key: 'difference',
-        render: (value: number) => value.toLocaleString() + ' ₮',
-      }
-    );
-  }
-
-  return columns;
-};
-
-const buildDetailColumns = (): ColumnsType<Delivery> => {
-  return [
-    {
-      title: '№',
-      key: 'index',
-      width: 50,
-      render: (_: unknown, __: Delivery, index: number) => index + 1,
-    },
-    {
-      title: 'Харилцагч',
-      key: 'merchant',
-      width: 140,
-      render: (_: unknown, record: Delivery) => record.merchant?.username || '—',
-    },
-    {
-      title: 'Бараа',
-      dataIndex: 'goods',
-      key: 'goods',
-      width: 140,
-      render: (value?: string) => value || '—',
-    },
-    {
-      title: 'Барааны тоо',
-      dataIndex: 'number',
-      key: 'number',
-      width: 100,
-      render: (value?: string | number) =>
-        value === null || value === undefined || value === '' ? '—' : value,
-    },
-    {
-      title: 'Утас',
-      dataIndex: 'phone',
-      key: 'phone',
-      width: 110,
-    },
-    {
-      title: 'Хаяг',
-      dataIndex: 'address',
-      key: 'address',
-      width: 240,
-      render: (value?: string) => (
-        <span style={{ whiteSpace: 'normal', overflowWrap: 'anywhere' }}>
-          {value || '—'}
-        </span>
-      ),
-    },
-    {
-      title: 'Үнэ',
-      dataIndex: 'price',
-      key: 'price',
-      width: 100,
-      render: (value: number) => Number(value).toLocaleString() + ' ₮',
-    },
-    {
-      title: 'Төлөв',
-      key: 'status',
-      width: 130,
-      render: (_: unknown, record: Delivery) => <StatusBadge record={record} />,
-    },
-    {
-      title: 'Огноо',
-      key: 'date',
-      width: 150,
-      render: (_: unknown, record: Delivery) => {
-        const value =
-          Number(record.status) === 3
-            ? record.delivered_at
-            : record.updatedAt;
-        return value ? dayjs(value).format('YYYY-MM-DD HH:mm') : '—';
-      },
-    },
-    {
-      title: 'Тайлбар',
-      key: 'comment',
-      width: 200,
-      render: (_: unknown, record: Delivery) => (
-        <span style={{ whiteSpace: 'normal', overflowWrap: 'anywhere' }}>
-          {record.driver_comment || record.comment || '—'}
-        </span>
-      ),
-    },
-  ];
+  const bg = color.startsWith('#') ? color : STATUS_COLOR_MAP[color] || STATUS_COLOR_MAP.default;
+  return (
+    <Badge className="border-0 font-normal text-white" style={{ backgroundColor: bg }}>
+      {label}
+    </Badge>
+  );
 };
 
 export default function DeliveryPage() {
@@ -235,7 +116,8 @@ export default function DeliveryPage() {
   const [statusOptions, setStatusOptions] = useState<StatusOption[]>(DEFAULT_STATUS_OPTIONS);
   const [selectedDriverId, setSelectedDriverId] = useState<string | null>(null);
   const [loadingOptions, setLoadingOptions] = useState(false);
-  const [dateRange, setDateRange] = useState<[Dayjs | null, Dayjs | null]>([null, null]);
+  const [dateStart, setDateStart] = useState('');
+  const [dateEnd, setDateEnd] = useState('');
 
   const [detailDrawerOpen, setDetailDrawerOpen] = useState(false);
   const [selectedReportRow, setSelectedReportRow] = useState<ReportRow | null>(null);
@@ -243,17 +125,8 @@ export default function DeliveryPage() {
   const showSalary = selectedStatusIds.includes(3);
 
   const openNotification = (type: 'success' | 'error', messageText: string) => {
-    notification.open({
-      message: null,
-      description: <div style={{ color: 'white' }}>{messageText}</div>,
-      duration: 4,
-      showProgress: true,
-      style: {
-        backgroundColor: type === 'success' ? '#52c41a' : '#ff4d4f',
-        borderRadius: '4px',
-      },
-      closeIcon: <CloseOutlined style={{ color: '#fff' }} />,
-    });
+    if (type === 'success') toast.success(messageText);
+    else toast.error(messageText);
   };
 
   useEffect(() => {
@@ -294,7 +167,7 @@ export default function DeliveryPage() {
   }, []);
 
   const loadReportData = async () => {
-    if (!dateRange[0] || !dateRange[1]) {
+    if (!dateStart || !dateEnd) {
       openNotification('error', 'Огноо сонгоно уу');
       return;
     }
@@ -310,8 +183,8 @@ export default function DeliveryPage() {
     setSelectedReportRow(null);
 
     try {
-      const startDate = dateRange[0].format('YYYY-MM-DD');
-      const endDate = dateRange[1].format('YYYY-MM-DD');
+      const startDate = dateStart;
+      const endDate = dateEnd;
 
       let deliveryUrl =
         `${process.env.NEXT_PUBLIC_API_URL}/api/delivery/findAllWithDate` +
@@ -380,9 +253,12 @@ export default function DeliveryPage() {
     }
   };
 
-  const handleStatusChange = (checkedValues: number[]) => {
-    if (checkedValues.length === 0) return;
-    setSelectedStatusIds(checkedValues);
+  const toggleStatusId = (id: number, checked: boolean) => {
+    setSelectedStatusIds((prev) => {
+      const next = checked ? [...prev, id] : prev.filter((x) => x !== id);
+      if (next.length === 0) return prev;
+      return next;
+    });
     setReportData([]);
     setDriverDeliveriesMap({});
     setDetailDrawerOpen(false);
@@ -402,13 +278,6 @@ export default function DeliveryPage() {
     if (!selectedReportRow) return [];
     return driverDeliveriesMap[selectedReportRow.driverName] || [];
   }, [selectedReportRow, driverDeliveriesMap]);
-
-  const summaryColumns = useMemo(
-    () => buildSummaryColumns(showSalary),
-    [showSalary]
-  );
-
-  const detailColumns = useMemo(() => buildDetailColumns(), []);
 
   const statusMetaById = useMemo(
     () =>
@@ -470,9 +339,7 @@ export default function DeliveryPage() {
       const ws = XLSX.utils.aoa_to_sheet(excelData);
       XLSX.utils.book_append_sheet(wb, ws, 'Report');
 
-      const startDate = dateRange[0]?.format('YYYY-MM-DD') || '';
-      const endDate = dateRange[1]?.format('YYYY-MM-DD') || '';
-      const filename = `Report_${startDate}_${endDate}.xlsx`;
+      const filename = `Report_${dateStart}_${dateEnd}.xlsx`;
 
       XLSX.writeFile(wb, filename);
       openNotification('success', 'Excel файл амжилттай экспортлогдлоо');
@@ -494,248 +361,263 @@ export default function DeliveryPage() {
   );
 
   return (
-    <div className="report-print-root" style={{ padding: '24px' }}>
+    <div className="report-print-root space-y-4 p-6">
       <style>{`
         @media print {
-          .report-no-print {
-            display: none !important;
-          }
-          .ant-layout-sider,
-          .ant-layout-header {
-            display: none !important;
-          }
-          .ant-layout,
-          .ant-layout-content {
-            margin: 0 !important;
-            padding: 0 !important;
-            background: #fff !important;
-          }
-          .report-print-root {
-            padding: 0 !important;
-            background: #fff !important;
-          }
-          .report-detail-drawer .ant-drawer-mask {
-            display: none !important;
-          }
-          .report-detail-drawer {
-            position: static !important;
-          }
-          .report-detail-drawer .ant-drawer-content-wrapper {
-            position: static !important;
-            width: 100% !important;
-            box-shadow: none !important;
-          }
-          .report-detail-drawer .ant-drawer-content {
-            box-shadow: none !important;
-          }
-          .report-detail-drawer .ant-drawer-header,
-          .report-detail-drawer .report-drawer-actions {
-            display: none !important;
-          }
-          .report-detail-print-area .ant-table-wrapper,
-          .report-detail-print-area .ant-table-content,
-          .report-detail-print-area .ant-table-body {
-            overflow: visible !important;
-          }
-          .report-detail-print-area .ant-table {
-            font-size: 10px;
-          }
-          .report-detail-print-area .ant-table-thead > tr > th,
-          .report-detail-print-area .ant-table-tbody > tr > td {
-            padding: 3px 6px !important;
-          }
-          .report-detail-print-area .ant-tag {
-            border: 1px solid #d9d9d9 !important;
-            -webkit-print-color-adjust: exact;
-            print-color-adjust: exact;
-          }
-          @page {
-            size: A4 landscape;
-            margin: 10mm;
-          }
+          .report-no-print { display: none !important; }
+          .report-print-root { padding: 0 !important; background: #fff !important; }
+          .report-detail-print-area table { font-size: 10px; }
+          .report-detail-print-area th,
+          .report-detail-print-area td { padding: 3px 6px !important; }
+          @page { size: A4 landscape; margin: 10mm; }
         }
       `}</style>
 
-      <h1 className="report-no-print" style={{ fontSize: '24px', fontWeight: 'bold', marginBottom: '24px' }}>
-        Тайлан
-      </h1>
+      <h1 className="report-no-print text-2xl font-bold">Тайлан</h1>
 
-      <div
-        className="report-no-print"
-        style={{ marginBottom: '24px', display: 'flex', gap: '16px', alignItems: 'center', flexWrap: 'wrap' }}
-      >
-        <Checkbox.Group
-          value={selectedStatusIds}
-          onChange={handleStatusChange}
-          options={statusOptions.map((status) => ({
-            label: status.status,
-            value: status.id,
-          }))}
-        />
-
-        <RangePicker
-          value={dateRange}
-          onChange={(dates) => setDateRange(dates ?? [null, null])}
-          format="YYYY-MM-DD"
-          style={{ width: 300 }}
-        />
-
-        <Select
-          value={selectedDriverId}
-          onChange={(value) => setSelectedDriverId(value)}
-          placeholder="Бүх жолооч"
-          style={{ width: 200 }}
-          loading={loadingOptions}
+      <div className="report-no-print flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          {statusOptions.map((status) => (
+            <MCheckbox
+              key={status.id}
+              id={`status-${status.id}`}
+              label={status.status}
+              checked={selectedStatusIds.includes(status.id)}
+              onCheckedChange={(c) => toggleStatusId(status.id, c)}
+            />
+          ))}
+        </div>
+        <MDatepicker value={dateStart || undefined} onChange={setDateStart} placeholder="Эхлэх" />
+        <MDatepicker value={dateEnd || undefined} onChange={setDateEnd} placeholder="Дуусах" />
+        <MSelect
+          className="w-[200px]"
           allowClear
-          options={driverOptions.map((o) => ({ label: o.username, value: o.id }))}
+          value={selectedDriverId}
+          onValueChange={setSelectedDriverId}
+          placeholder="Бүх жолооч"
+          disabled={loadingOptions}
+          options={driverOptions.map((o) => ({ value: o.id, label: o.username }))}
         />
-
-        <Button type="primary" onClick={loadReportData} loading={loading}>
+        <Button type="button" size="sm" disabled={loading} onClick={loadReportData}>
+          {loading ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : null}
           Хайх
         </Button>
-
-        <Button
-          icon={<DownloadOutlined />}
-          onClick={exportToExcel}
-          disabled={reportData.length === 0}
-        >
+        <Button type="button" size="sm" variant="outline" disabled={reportData.length === 0} onClick={exportToExcel}>
+          <Download className="mr-1 h-4 w-4" />
           Excel татах
         </Button>
-
-        {fetchError && <div style={{ color: 'red', marginLeft: '16px' }}>{fetchError}</div>}
+        {fetchError ? <span className="text-sm text-destructive">{fetchError}</span> : null}
       </div>
 
       {reportData.length > 0 && (
-        <Text type="secondary" className="report-no-print" style={{ display: 'block', marginBottom: 12 }}>
+        <p className="report-no-print text-sm text-muted-foreground">
           Жолоочийн мөр дээр дарж дэлгэрэнгүй жагсаалт харах, хэвлэх
-        </Text>
+        </p>
       )}
 
-      <div style={{ background: '#fff', borderRadius: '4px', overflow: 'hidden' }}>
-        <Table
-          className="report-no-print"
-          columns={summaryColumns}
-          dataSource={reportData}
-          loading={loading}
-          rowKey="key"
-          pagination={false}
-          locale={{ emptyText: 'Тайлан байхгүй байна' }}
-          onRow={(record) => ({
-            onClick: () => handleRowClick(record),
-            style: { cursor: 'pointer' },
-          })}
-          summary={() => (
-            <Table.Summary fixed>
-              <Table.Summary.Row style={{ backgroundColor: '#fafafa', fontWeight: 'bold' }}>
-                <Table.Summary.Cell index={0}>Нийт</Table.Summary.Cell>
-                <Table.Summary.Cell index={1}></Table.Summary.Cell>
-                <Table.Summary.Cell index={2}>
-                  {totals.totalDeliveries.toLocaleString()}
-                </Table.Summary.Cell>
-                <Table.Summary.Cell index={3}>
-                  {totals.totalPrice.toLocaleString()} ₮
-                </Table.Summary.Cell>
-                {showSalary && (
-                  <>
-                    <Table.Summary.Cell index={4}>
-                      {totals.salary.toLocaleString()} ₮
-                    </Table.Summary.Cell>
-                    <Table.Summary.Cell index={5}>
-                      {totals.difference.toLocaleString()} ₮
-                    </Table.Summary.Cell>
-                  </>
-                )}
-              </Table.Summary.Row>
-            </Table.Summary>
-          )}
-        />
+      <div className={cn('report-no-print overflow-x-auto', tableCardClass, loading && 'opacity-60')}>
+        <MTable>
+          <MTableHeader>
+            <MTableRow>
+              <MTableHead>Огноо</MTableHead>
+              <MTableHead>Жолооч</MTableHead>
+              <MTableHead className="text-right">Нийт хүргэлт</MTableHead>
+              <MTableHead className="text-right">Нийт тооцоо</MTableHead>
+              {showSalary ? (
+                <>
+                  <MTableHead className="text-right">Цалин</MTableHead>
+                  <MTableHead className="text-right">Зөрүү</MTableHead>
+                </>
+              ) : null}
+            </MTableRow>
+          </MTableHeader>
+          <MTableBody>
+            {reportData.length === 0 ? (
+              <MTableRow>
+                <MTableCell colSpan={showSalary ? 6 : 4} className="h-24 text-center text-muted-foreground">
+                  Тайлан байхгүй байна
+                </MTableCell>
+              </MTableRow>
+            ) : (
+              <>
+                {reportData.map((row) => (
+                  <MTableRow
+                    key={row.key}
+                    className="cursor-pointer hover:bg-muted/40"
+                    onClick={() => handleRowClick(row)}
+                  >
+                    <MTableCell>{row.dateRange}</MTableCell>
+                    <MTableCell className="font-medium text-primary">{row.driverName}</MTableCell>
+                    <MTableCell className="text-right tabular-nums">
+                      {row.totalDeliveries.toLocaleString()}
+                    </MTableCell>
+                    <MTableCell className="text-right tabular-nums">
+                      {row.totalPrice.toLocaleString()} ₮
+                    </MTableCell>
+                    {showSalary ? (
+                      <>
+                        <MTableCell className="text-right tabular-nums">
+                          {row.salary.toLocaleString()} ₮
+                        </MTableCell>
+                        <MTableCell className="text-right tabular-nums">
+                          {row.difference.toLocaleString()} ₮
+                        </MTableCell>
+                      </>
+                    ) : null}
+                  </MTableRow>
+                ))}
+                <MTableRow className="bg-muted/40 font-semibold">
+                  <MTableCell>Нийт</MTableCell>
+                  <MTableCell />
+                  <MTableCell className="text-right tabular-nums">
+                    {totals.totalDeliveries.toLocaleString()}
+                  </MTableCell>
+                  <MTableCell className="text-right tabular-nums">
+                    {totals.totalPrice.toLocaleString()} ₮
+                  </MTableCell>
+                  {showSalary ? (
+                    <>
+                      <MTableCell className="text-right tabular-nums">
+                        {totals.salary.toLocaleString()} ₮
+                      </MTableCell>
+                      <MTableCell className="text-right tabular-nums">
+                        {totals.difference.toLocaleString()} ₮
+                      </MTableCell>
+                    </>
+                  ) : null}
+                </MTableRow>
+              </>
+            )}
+          </MTableBody>
+        </MTable>
       </div>
 
-      <Drawer
-        className="report-detail-drawer"
-        title={
-          selectedReportRow
-            ? `${selectedReportRow.driverName} — дэлгэрэнгүй (${selectedReportRow.totalDeliveries})`
-            : 'Дэлгэрэнгүй хүргэлт'
-        }
+      <AdminDrawer
         open={detailDrawerOpen}
         onClose={() => {
           setDetailDrawerOpen(false);
           setSelectedReportRow(null);
         }}
-        width="88%"
-        destroyOnClose
-        styles={{ body: { paddingBottom: 24 } }}
+        title={
+          selectedReportRow
+            ? `${selectedReportRow.driverName} — дэлгэрэнгүй (${selectedReportRow.totalDeliveries})`
+            : 'Дэлгэрэнгүй хүргэлт'
+        }
+        widthClass="w-[min(100vw,88%)] sm:max-w-[88vw]"
       >
-        {selectedReportRow && (
-          <div className="report-detail-print-area">
-            <div style={{ marginBottom: 16 }}>
-              <Space direction="vertical" size={4}>
-                <Space wrap>
-                  <Text><strong>Төлөв:</strong></Text>
-                  {selectedStatusIds.map((id) => (
-                    <Tag
-                      key={id}
-                      color={statusMetaById[id]?.color || 'default'}
-                    >
-                      {statusMetaById[id]?.label || id}
-                    </Tag>
-                  ))}
-                </Space>
-                <Text><strong>Жолооч:</strong> {selectedReportRow.driverName}</Text>
-                <Text><strong>Хугацаа:</strong> {selectedReportRow.dateRange}</Text>
-                <Text>
-                  <strong>Нийт:</strong> {selectedReportRow.totalDeliveries.toLocaleString()}
-                  {' · '}
-                  <strong>Нийт тооцоо:</strong> {selectedReportRow.totalPrice.toLocaleString()} ₮
-                  {showSalary && (
-                    <>
-                      {' · '}
-                      <strong>Цалин:</strong> {selectedReportRow.salary.toLocaleString()} ₮
-                      {' · '}
-                      <strong>Зөрүү:</strong> {selectedReportRow.difference.toLocaleString()} ₮
-                    </>
-                  )}
-                </Text>
-                <Text type="secondary">Хэвлэсэн: {dayjs().format('YYYY-MM-DD HH:mm')}</Text>
-              </Space>
+        {selectedReportRow ? (
+          <div className="report-detail-print-area space-y-4">
+            <div className="space-y-2 text-sm">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-semibold">Төлөв:</span>
+                {selectedStatusIds.map((id) => {
+                  const meta = statusMetaById[id];
+                  const bg =
+                    meta?.color?.startsWith('#')
+                      ? meta.color
+                      : STATUS_COLOR_MAP[meta?.color || 'default'];
+                  return (
+                    <Badge key={id} className="border-0 text-white" style={{ backgroundColor: bg }}>
+                      {meta?.label || id}
+                    </Badge>
+                  );
+                })}
+              </div>
+              <p>
+                <span className="font-semibold">Жолооч:</span> {selectedReportRow.driverName}
+              </p>
+              <p>
+                <span className="font-semibold">Хугацаа:</span> {selectedReportRow.dateRange}
+              </p>
+              <p>
+                <span className="font-semibold">Нийт:</span>{' '}
+                {selectedReportRow.totalDeliveries.toLocaleString()}
+                {' · '}
+                <span className="font-semibold">Нийт тооцоо:</span>{' '}
+                {selectedReportRow.totalPrice.toLocaleString()} ₮
+                {showSalary ? (
+                  <>
+                    {' · '}
+                    <span className="font-semibold">Цалин:</span>{' '}
+                    {selectedReportRow.salary.toLocaleString()} ₮
+                    {' · '}
+                    <span className="font-semibold">Зөрүү:</span>{' '}
+                    {selectedReportRow.difference.toLocaleString()} ₮
+                  </>
+                ) : null}
+              </p>
+              <p className="text-muted-foreground">Хэвлэсэн: {dayjs().format('YYYY-MM-DD HH:mm')}</p>
             </div>
 
-            <div className="report-drawer-actions" style={{ marginBottom: 16, textAlign: 'right' }}>
-              <Button type="primary" icon={<PrinterOutlined />} onClick={handlePrintDetail}>
+            <div className="report-drawer-actions text-right">
+              <Button type="button" size="sm" onClick={handlePrintDetail}>
+                <Printer className="mr-1 h-4 w-4" />
                 Хэвлэх
               </Button>
             </div>
 
-            <Table
-              columns={detailColumns}
-              dataSource={detailDeliveries}
-              rowKey="id"
-              pagination={false}
-              size="small"
-              scroll={{ x: 'max-content' }}
-              summary={() => (
-                <Table.Summary fixed>
-                  <Table.Summary.Row style={{ fontWeight: 'bold', backgroundColor: '#fafafa' }}>
-                    <Table.Summary.Cell index={0} colSpan={6}>
-                      Нийт
-                    </Table.Summary.Cell>
-                    <Table.Summary.Cell index={6}>
-                      {detailDeliveries
-                        .reduce((sum, d) => sum + Number(d.price), 0)
-                        .toLocaleString()}{' '}
-                      ₮
-                    </Table.Summary.Cell>
-                    <Table.Summary.Cell index={7} colSpan={3}>
-                      {detailDeliveries.length} хүргэлт
-                    </Table.Summary.Cell>
-                  </Table.Summary.Row>
-                </Table.Summary>
-              )}
-            />
+            <div className={cn('overflow-x-auto', tableCardClass)}>
+              <MTable>
+                <MTableHeader>
+                  <MTableRow>
+                    <MTableHead>№</MTableHead>
+                    <MTableHead>Харилцагч</MTableHead>
+                    <MTableHead>Бараа</MTableHead>
+                    <MTableHead>Барааны тоо</MTableHead>
+                    <MTableHead>Утас</MTableHead>
+                    <MTableHead>Хаяг</MTableHead>
+                    <MTableHead>Үнэ</MTableHead>
+                    <MTableHead>Төлөв</MTableHead>
+                    <MTableHead>Огноо</MTableHead>
+                    <MTableHead>Тайлбар</MTableHead>
+                  </MTableRow>
+                </MTableHeader>
+                <MTableBody>
+                  {detailDeliveries.map((record, index) => {
+                    const value =
+                      Number(record.status) === 3 ? record.delivered_at : record.updatedAt;
+                    return (
+                      <MTableRow key={record.id}>
+                        <MTableCell>{index + 1}</MTableCell>
+                        <MTableCell>{record.merchant?.username || '—'}</MTableCell>
+                        <MTableCell>{record.goods || '—'}</MTableCell>
+                        <MTableCell>
+                          {record.number === null || record.number === undefined || record.number === ''
+                            ? '—'
+                            : record.number}
+                        </MTableCell>
+                        <MTableCell>{record.phone}</MTableCell>
+                        <MTableCell className="max-w-[200px] whitespace-normal break-words">
+                          {record.address || '—'}
+                        </MTableCell>
+                        <MTableCell className="tabular-nums">
+                          {Number(record.price).toLocaleString()} ₮
+                        </MTableCell>
+                        <MTableCell>
+                          <StatusBadge record={record} />
+                        </MTableCell>
+                        <MTableCell>
+                          {value ? dayjs(value).format('YYYY-MM-DD HH:mm') : '—'}
+                        </MTableCell>
+                        <MTableCell className="max-w-[160px] whitespace-normal break-words">
+                          {record.driver_comment || record.comment || '—'}
+                        </MTableCell>
+                      </MTableRow>
+                    );
+                  })}
+                  <MTableRow className="bg-muted/40 font-semibold">
+                    <MTableCell colSpan={6}>Нийт</MTableCell>
+                    <MTableCell className="tabular-nums">
+                      {detailDeliveries.reduce((sum, d) => sum + Number(d.price), 0).toLocaleString()} ₮
+                    </MTableCell>
+                    <MTableCell colSpan={3}>{detailDeliveries.length} хүргэлт</MTableCell>
+                  </MTableRow>
+                </MTableBody>
+              </MTable>
+            </div>
           </div>
-        )}
-      </Drawer>
+        ) : null}
+      </AdminDrawer>
     </div>
   );
 }

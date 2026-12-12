@@ -1,14 +1,20 @@
 module.exports = app => {
     const good = require("../controllers/good.controller.js");
+    const { authenticate } = require("../middleware/auth.middleware");
   
     var router = require("express").Router();
 
+    router.get("/", good.findAll);
+
+    router.use(authenticate);
+
+    router.get("/sales-report", good.getSalesReport);
+
     router.patch("/:id/stock", good.updateStock);
+    router.get("/:id/history", good.getHistory);
+    router.get("/:id/deliveries", good.getDeliveriesByStockType);
     // Create a new Tutorial
     router.post("/", good.create);
-  
-    // Retrieve all Tutorials
-    router.get("/", good.findAll);
   
     // Retrieve all published Tutorials
     router.get("/published", good.findAllPublished);

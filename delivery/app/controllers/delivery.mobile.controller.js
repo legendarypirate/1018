@@ -5,6 +5,7 @@ const Status = db.statuses;
 const Op = db.Sequelize.Op;
 const { fn, col, literal } = db.Sequelize;
 const DeliveryItem = db.delivery_items;
+const deliveryStock = require("../services/deliveryStock.service");
 const multer = require('multer'); // ADD THIS LINE
 
 const Good = db.goods;
@@ -377,30 +378,46 @@ exports.completeDelivery = async (req, res) => {
         });
       }
 
+      const statusInt = parseInt(status, 10);
+      const previousStatus = Number(delivery.status);
+      const driverTransitionError = deliveryStock.getDriverStatusTransitionError(
+        previousStatus,
+        statusInt
+      );
+      if (driverTransitionError) {
+        await t.rollback();
+        return res.status(400).send({
+          success: false,
+          message: driverTransitionError,
+        });
+      }
+
+      const shouldRestoreToStock = deliveryStock.shouldRestoreToStock(
+        statusInt,
+        previousStatus
+      );
+
       const updateData = {
-        status: parseInt(status, 10),
+        status: statusInt,
         report_stage: 1,
       };
 
-      // ✅ Completed — record delivery time
-      if (parseInt(status, 10) === 3) {
+      if (statusInt === 3 || statusInt === 4 || statusInt === 5) {
         updateData.delivered_at = new Date();
       }
 
-      // ✅ Add driver comment if provided
       if (driver_comment !== undefined && driver_comment !== '') {
         updateData.driver_comment = driver_comment;
       }
 
-      // ✅ Handle image upload to Cloudinary
+      if (statusInt === 3 && deliveryStock.shouldAutoMarkPaid(delivery.price)) {
+        updateData.is_paid = true;
+      }
+
       if (req.file) {
         console.log('Image received, uploading to Cloudinary...');
-        
         try {
-          // Convert buffer to base64 for Cloudinary
           const imageBase64 = `data:${req.file.mimetype};base64,${req.file.buffer.toString('base64')}`;
-          
-          // Upload to Cloudinary
           const result = await cloudinary.uploader.upload(imageBase64, {
             folder: "deliveries",
             public_id: `delivery_${id}_${Date.now()}`,
@@ -410,33 +427,39 @@ exports.completeDelivery = async (req, res) => {
               { fetch_format: "auto" },
             ],
           });
-
-          console.log('Image uploaded to Cloudinary:', result.secure_url);
           updateData.image = result.secure_url;
-          
         } catch (uploadError) {
           console.error('Cloudinary upload failed:', uploadError);
-          // Continue without image if upload fails
           updateData.image = null;
         }
       }
 
-      // ✅ Update delivery record
+      const items = await DeliveryItem.findAll({
+        where: { delivery_id: id },
+        transaction: t,
+      });
+
       await delivery.update(updateData, { transaction: t });
 
-      // ✅ If declined (status 5), restore stock
-      if (parseInt(status, 10) === 5) {
-        const items = await DeliveryItem.findAll({
-          where: { delivery_id: id },
-          transaction: t,
+      if (shouldRestoreToStock) {
+        const historyComment =
+          statusInt === 4
+            ? `Жолооч цуцалсан (Delivery ID: ${delivery.delivery_id})`
+            : statusInt === 5
+              ? `Хаягаар очсон (Delivery ID: ${delivery.delivery_id})`
+              : `Агуулах руу буцаасан (Delivery ID: ${delivery.delivery_id})`;
+        await deliveryStock.restoreItemsToStock(
+          items,
+          delivery,
+          t,
+          historyComment,
+          statusInt,
+          previousStatus,
+        );
+      } else if (deliveryStock.shouldMarkAsDelivered(statusInt, previousStatus)) {
+        await deliveryStock.markItemsAsDelivered(items, delivery, t, {
+          previousStatus,
         });
-
-        for (const item of items) {
-          await Good.increment(
-            { stock: item.quantity },
-            { where: { id: item.good_id }, transaction: t }
-          );
-        }
       }
 
       await t.commit();
@@ -638,33 +661,89 @@ exports.updateStatus = async (req, res) => {
     });
   }
 
+  const statusInt = parseInt(status, 10);
+  if (Number.isNaN(statusInt)) {
+    return res.status(400).send({
+      success: false,
+      message: "Invalid status.",
+    });
+  }
+
+  const t = await db.sequelize.transaction();
+
   try {
-    const delivery = await Delivery.findByPk(id);
+    const delivery = await Delivery.findByPk(id, { transaction: t });
     if (!delivery) {
+      await t.rollback();
       return res.status(404).send({
         success: false,
         message: "Delivery not found.",
       });
     }
 
-    const statusId = parseInt(status, 10);
-    const updateData = { status: statusId };
-    if (statusId === 3) {
-      updateData.delivered_at = new Date();
+    const previousStatus = Number(delivery.status);
+    const transitionError = deliveryStock.getDriverStatusTransitionError(
+      previousStatus,
+      statusInt
+    );
+    if (transitionError) {
+      await t.rollback();
+      return res.status(400).send({
+        success: false,
+        message: transitionError,
+      });
     }
 
-    await delivery.update(updateData);
-    notifyDriverStatusChange(delivery, statusId).catch((err) =>
+    const items = await DeliveryItem.findAll({
+      where: { delivery_id: id },
+      transaction: t,
+    });
+
+    const updateData = { status: statusInt };
+    if (statusInt === 3 || statusInt === 4 || statusInt === 5) {
+      updateData.delivered_at = new Date();
+    }
+    if (statusInt === 3 && deliveryStock.shouldAutoMarkPaid(delivery.price)) {
+      updateData.is_paid = true;
+    }
+
+    await delivery.update(updateData, { transaction: t });
+
+    if (deliveryStock.shouldRestoreToStock(statusInt, previousStatus)) {
+      await deliveryStock.restoreItemsToStock(
+        items,
+        delivery,
+        t,
+        `Статус өөрчлөгдсөн (Delivery ID: ${delivery.delivery_id})`,
+        statusInt,
+        previousStatus,
+      );
+    } else if (deliveryStock.shouldMarkAsDelivered(statusInt, previousStatus)) {
+      await deliveryStock.markItemsAsDelivered(items, delivery, t, {
+        previousStatus,
+      });
+    }
+
+    await t.commit();
+
+    notifyDriverStatusChange(delivery, statusInt).catch((err) =>
       console.error("FCM status:", err)
     );
 
     res.send({
       success: true,
       message: "Delivery status updated successfully.",
-      data: { id, status: statusId },
+      data: { id, status: statusInt },
     });
   } catch (err) {
+    await t.rollback();
     console.error("updateStatus:", err);
+    if (err.statusCode === 400) {
+      return res.status(400).send({
+        success: false,
+        message: err.message,
+      });
+    }
     res.status(500).send({
       success: false,
       message: "Server error: " + err.message,

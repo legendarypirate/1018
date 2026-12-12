@@ -1,18 +1,26 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { Table, Select, DatePicker, Card, Statistic, Row, Col, Typography, Alert, Button, Space } from 'antd';
-import { PrinterOutlined } from '@ant-design/icons';
-import type { ColumnsType } from 'antd/es/table';
-import dayjs, { Dayjs } from 'dayjs';
+import dayjs from 'dayjs';
+import { Printer, Loader2 } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { cn } from '@/lib/utils';
+import { MDatepicker, MSelect } from '@/components/custom';
+import {
+  MTable,
+  MTableBody,
+  MTableCell,
+  MTableHead,
+  MTableHeader,
+  MTableRow,
+  tableCardClass,
+  cardClass,
+} from '@/components/custom';
 import isSameOrAfter from 'dayjs/plugin/isSameOrAfter';
 import isSameOrBefore from 'dayjs/plugin/isSameOrBefore';
 
 dayjs.extend(isSameOrAfter);
 dayjs.extend(isSameOrBefore);
-
-const { RangePicker } = DatePicker;
-const { Title, Text } = Typography;
 
 // Status interface
 interface StatusType {
@@ -43,7 +51,8 @@ type OptionType = {
 };
 
 export default function DriverReportPage() {
-  const [dateRange, setDateRange] = useState<[Dayjs | null, Dayjs | null]>([null, null]);
+  const [dateStart, setDateStart] = useState('');
+  const [dateEnd, setDateEnd] = useState('');
   const [selectedDriverId, setSelectedDriverId] = useState<string | null>(null);
   const [driverOptions, setDriverOptions] = useState<OptionType[]>([]);
   const [loadingOptions, setLoadingOptions] = useState(false);
@@ -136,14 +145,19 @@ export default function DriverReportPage() {
   };
 
   // Handle date range change
-  const handleDateRangeChange = (dates: [Dayjs | null, Dayjs | null] | null) => {
-    setDateRange(dates ?? [null, null]);
-    if (dates && dates[0] && dates[1] && selectedDriverId) {
-      fetchDriverReport(
-        selectedDriverId,
-        dates[0].format('YYYY-MM-DD'),
-        dates[1].format('YYYY-MM-DD')
-      );
+  const onDateStartChange = (ymd: string) => {
+    setDateStart(ymd);
+    if (ymd && dateEnd && selectedDriverId) {
+      void fetchDriverReport(selectedDriverId, ymd, dateEnd);
+    } else {
+      setReportData(null);
+    }
+  };
+
+  const onDateEndChange = (ymd: string) => {
+    setDateEnd(ymd);
+    if (dateStart && ymd && selectedDriverId) {
+      void fetchDriverReport(selectedDriverId, dateStart, ymd);
     } else {
       setReportData(null);
     }
@@ -152,67 +166,11 @@ export default function DriverReportPage() {
   // Handle driver selection change
   const handleDriverChange = (value: string | null) => {
     setSelectedDriverId(value);
-    if (value && dateRange[0] && dateRange[1]) {
-      fetchDriverReport(
-        value,
-        dateRange[0].format('YYYY-MM-DD'),
-        dateRange[1].format('YYYY-MM-DD')
-      );
+    if (value && dateStart && dateEnd) {
+      void fetchDriverReport(value, dateStart, dateEnd);
     } else {
       setReportData(null);
     }
-  };
-
-  // Build table columns dynamically based on statuses
-  const buildTableColumns = (statuses: StatusType[]): ColumnsType<GoodsReport> => {
-    const columns: ColumnsType<GoodsReport> = [
-      {
-        title: 'Барааны нэр',
-        dataIndex: 'goodsName',
-        key: 'goodsName',
-        fixed: 'left',
-        width: 200,
-      },
-      {
-        title: 'Нийт тоо',
-        dataIndex: 'totalNumber',
-        key: 'totalNumber',
-        width: 120,
-        render: (value: number) => value.toLocaleString(),
-      },
-    ];
-
-    // Add a column for each status
-    statuses.forEach((status) => {
-      columns.push({
-        title: status.status,
-        key: `status_${status.id}`,
-        width: 120,
-        render: (_: any, record: GoodsReport) => {
-          const count = record.statusCounts[status.id] || 0;
-          return (
-            <span style={{ 
-              color: getStatusColor(status.color), 
-              fontWeight: 'bold' 
-            }}>
-              {count}
-            </span>
-          );
-        },
-      });
-    });
-
-    columns.push({
-      title: 'Нийт хүргэлт',
-      dataIndex: 'totalDeliveries',
-      key: 'totalDeliveries',
-      width: 120,
-      render: (value: number) => (
-        <span style={{ fontWeight: 'bold' }}>{value}</span>
-      ),
-    });
-
-    return columns;
   };
 
   // Helper function to convert color names to hex codes
@@ -256,7 +214,7 @@ export default function DriverReportPage() {
   };
 
   // Check if filters are ready
-  const hasFilters = selectedDriverId && dateRange[0] && dateRange[1];
+  const hasFilters = selectedDriverId && dateStart && dateEnd;
   const showFilters = userRole !== 3 || (userRole === 3 && selectedDriverId);
 
   const handlePrint = () => {
@@ -265,233 +223,179 @@ export default function DriverReportPage() {
   };
 
   const dateRangeLabel =
-    dateRange[0] && dateRange[1]
-      ? `${dateRange[0].format('YYYY-MM-DD')} — ${dateRange[1].format('YYYY-MM-DD')}`
-      : '';
+    dateStart && dateEnd ? `${dateStart} — ${dateEnd}` : '';
+
+  const totalsRow =
+    reportData && hasFilters
+      ? calculateTotals(reportData.goods, reportData.statuses)
+      : null;
 
   return (
-    <div className="summary-print-root" style={{ padding: '24px', minHeight: '100vh', backgroundColor: '#f0f2f5' }}>
+    <div className="summary-print-root min-h-screen space-y-6 bg-muted/30 p-6">
       <style>{`
         @media print {
-          .summary-no-print {
-            display: none !important;
-          }
-          .ant-layout-sider,
-          .ant-layout-header {
-            display: none !important;
-          }
-          .ant-layout,
-          .ant-layout-content {
-            margin: 0 !important;
-            padding: 0 !important;
-            background: #fff !important;
-          }
-          .summary-print-root {
-            padding: 0 !important;
-            min-height: auto !important;
-            background: #fff !important;
-          }
-          .summary-print-area .ant-card {
-            box-shadow: none !important;
-            border: 1px solid #d9d9d9 !important;
-            break-inside: avoid;
-          }
-          .summary-print-area .ant-table-wrapper,
-          .summary-print-area .ant-table-content,
-          .summary-print-area .ant-table-body {
-            overflow: visible !important;
-          }
-          .summary-print-area .ant-table {
-            font-size: 11px;
-          }
-          .summary-print-area .ant-table-thead > tr > th,
-          .summary-print-area .ant-table-tbody > tr > td,
-          .summary-print-area .ant-table-summary > tr > td {
-            padding: 4px 8px !important;
-            white-space: nowrap;
-          }
-          .summary-print-only {
-            display: block !important;
-          }
-          @page {
-            size: A4 landscape;
-            margin: 12mm;
-          }
+          .summary-no-print { display: none !important; }
+          .summary-print-root { padding: 0 !important; min-height: auto !important; background: #fff !important; }
+          .summary-print-area table { font-size: 11px; }
+          .summary-print-only { display: block !important; }
+          @page { size: A4 landscape; margin: 12mm; }
         }
-        .summary-print-only {
-          display: none;
-        }
+        .summary-print-only { display: none; }
       `}</style>
 
-      {/* Page Title and Info */}
-      <Card className="summary-no-print" style={{ marginBottom: '24px' }}>
-        <Title level={2} style={{ marginBottom: '8px' }}>
-          Жолоочийн барааны тайлан
-        </Title>
-        <Text type="secondary" style={{ fontSize: '14px' }}>
-          Энэ хуудас нь жолоочийн хүргэлтийн барааны тоо, төлөвийн дагуух тайланг харуулна. 
-          Огнооны шүүлт нь хүргэлт үүссэн огноо (createdAt) дээр суурилна.
-        </Text>
-      </Card>
+      <div className={cn('summary-no-print', cardClass, 'p-4')}>
+        <h1 className="text-xl font-semibold">Жолоочийн барааны тайлан</h1>
+        <p className="mt-2 text-sm text-muted-foreground">
+          Энэ хуудас нь жолоочийн хүргэлтийн барааны тоо, төлөвийн дагуух тайланг харуулна. Огнооны
+          шүүлт нь хүргэлт үүссэн огноо (createdAt) дээр суурилна.
+        </p>
+      </div>
 
-      {/* Filters - Only show if driver is selected or user is not a driver */}
-      {showFilters && (
-        <Card className="summary-no-print" style={{ marginBottom: '24px' }}>
-          <div style={{ display: 'flex', gap: '16px', alignItems: 'center', flexWrap: 'wrap' }}>
-            {/* Driver Selector - Hide for driver users */}
+      {showFilters ? (
+        <div className={cn('summary-no-print', cardClass, 'p-4')}>
+          <div className="flex flex-wrap items-center gap-3">
             {userRole !== 3 ? (
-              <Select
-                value={selectedDriverId}
-                onChange={handleDriverChange}
-                placeholder="Жолооч сонгох"
-                style={{ width: 200 }}
-                loading={loadingOptions}
+              <MSelect
+                className="w-[200px]"
                 allowClear
-                options={driverOptions.map((o) => ({ label: o.username, value: o.id }))}
+                value={selectedDriverId}
+                onValueChange={(v) => handleDriverChange(v)}
+                placeholder="Жолооч сонгох"
+                disabled={loadingOptions}
+                options={driverOptions.map((o) => ({ value: o.id, label: o.username }))}
               />
             ) : (
-              <div style={{ 
-                padding: '8px 12px', 
-                border: '1px solid #d9d9d9', 
-                borderRadius: '6px',
-                backgroundColor: '#f5f5f5',
-                minWidth: '200px'
-              }}>
-                <div style={{ fontWeight: 'bold' }}>Жолооч:</div>
+              <div className="min-w-[200px] rounded-md border border-border bg-muted px-3 py-2 text-sm">
+                <div className="font-semibold">Жолооч:</div>
                 <div>{username || 'Loading...'}</div>
               </div>
             )}
-
-            {selectedDriverId && (
-              <RangePicker
-                value={dateRange}
-                onChange={handleDateRangeChange}
-                format="YYYY-MM-DD"
-                placeholder={['Эхлэх огноо', 'Дуусах огноо']}
-              />
-            )}
+            {selectedDriverId ? (
+              <>
+                <MDatepicker value={dateStart || undefined} onChange={onDateStartChange} placeholder="Эхлэх" />
+                <MDatepicker value={dateEnd || undefined} onChange={onDateEndChange} placeholder="Дуусах" />
+              </>
+            ) : null}
+            {loading ? <Loader2 className="h-5 w-5 animate-spin text-neon" /> : null}
           </div>
-        </Card>
-      )}
+        </div>
+      ) : null}
 
-      {/* Error Message */}
-      {error && (
-        <Alert
-          className="summary-no-print"
-          message="Алдаа"
-          description={error}
-          type="error"
-          showIcon
-          closable
-          style={{ marginBottom: '24px' }}
-          onClose={() => setError(null)}
-        />
-      )}
+      {error ? (
+        <div className={cn('summary-no-print border-destructive/40', cardClass, 'p-4')}>
+          <div className="flex items-start justify-between gap-2 text-sm text-destructive">
+            <span>{error}</span>
+            <Button type="button" size="sm" variant="ghost" onClick={() => setError(null)}>
+              Хаах
+            </Button>
+          </div>
+        </div>
+      ) : null}
 
-      {/* Report Data */}
-      {reportData && hasFilters && (
-        <div className="summary-print-area" style={{ marginBottom: '24px' }}>
-          <div className="summary-print-only" style={{ marginBottom: 16 }}>
-            <Title level={3} style={{ marginBottom: 8 }}>
-              Жолоочийн барааны тайлан
-            </Title>
-            <Text>Жолооч: {reportData.driverName}</Text>
-            <br />
-            <Text>Хугацаа: {dateRangeLabel}</Text>
-            <br />
-            <Text>Хэвлэсэн: {dayjs().format('YYYY-MM-DD HH:mm')}</Text>
+      {reportData && hasFilters && totalsRow ? (
+        <div className="summary-print-area space-y-4">
+          <div className="summary-print-only space-y-1 text-sm">
+            <h2 className="text-lg font-semibold">Жолоочийн барааны тайлан</h2>
+            <p>Жолооч: {reportData.driverName}</p>
+            <p>Хугацаа: {dateRangeLabel}</p>
+            <p>Хэвлэсэн: {dayjs().format('YYYY-MM-DD HH:mm')}</p>
           </div>
 
-          <div className="summary-no-print" style={{ marginBottom: 16, textAlign: 'right' }}>
-            <Button type="primary" icon={<PrinterOutlined />} onClick={handlePrint}>
+          <div className="summary-no-print text-right">
+            <Button type="button" size="sm" onClick={handlePrint}>
+              <Printer className="mr-1 h-4 w-4" />
               Хэвлэх
             </Button>
           </div>
 
-          {/* Driver Summary Cards */}
-          <Row gutter={16} style={{ marginBottom: '24px' }}>
-            <Col span={6}>
-              <Card>
-                <Statistic
-                  title="Нийт барааны тоо"
-                  value={calculateTotals(reportData.goods, reportData.statuses).totalNumber}
-                  precision={0}
-                  valueStyle={{ color: '#1890ff' }}
-                />
-              </Card>
-            </Col>
-            <Col span={6}>
-              <Card>
-                <Statistic
-                  title="Нийт хүргэлт"
-                  value={calculateTotals(reportData.goods, reportData.statuses).totalDeliveries}
-                  precision={0}
-                  valueStyle={{ color: '#52c41a' }}
-                />
-              </Card>
-            </Col>
-          </Row>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <div className={cn(cardClass, 'p-4')}>
+              <p className="text-xs text-muted-foreground">Нийт барааны тоо</p>
+              <p className="mt-2 text-2xl font-semibold text-primary tabular-nums">
+                {totalsRow.totalNumber.toLocaleString()}
+              </p>
+            </div>
+            <div className={cn(cardClass, 'p-4')}>
+              <p className="text-xs text-muted-foreground">Нийт хүргэлт</p>
+              <p className="mt-2 text-2xl font-semibold text-green-600 tabular-nums dark:text-green-400">
+                {totalsRow.totalDeliveries.toLocaleString()}
+              </p>
+            </div>
+          </div>
 
-          {/* Goods Table */}
-          <Card
-            title={`${reportData.driverName} - Барааны тайлан (${dateRangeLabel})`}
-            style={{ marginBottom: '24px' }}
-          >
-            <Table
-              columns={buildTableColumns(reportData.statuses)}
-              dataSource={reportData.goods}
-              loading={loading}
-              rowKey="goodsName"
-              pagination={false}
-              scroll={{ x: 'max-content' }}
-              className="summary-report-table"
-              summary={() => {
-                const totals = calculateTotals(reportData.goods, reportData.statuses);
-                return (
-                  <Table.Summary fixed>
-                    <Table.Summary.Row style={{ backgroundColor: '#fafafa', fontWeight: 'bold' }}>
-                      <Table.Summary.Cell index={0}>Нийт</Table.Summary.Cell>
-                      <Table.Summary.Cell index={1}>
-                        {totals.totalNumber.toLocaleString()}
-                      </Table.Summary.Cell>
-                      {reportData.statuses.map((status, idx) => (
-                        <Table.Summary.Cell key={status.id} index={idx + 2}>
-                          <span style={{ color: getStatusColor(status.color) }}>
-                            {totals.statusTotals[status.id] || 0}
-                          </span>
-                        </Table.Summary.Cell>
+          <div className={cn(cardClass, 'overflow-hidden')}>
+            <div className="border-b border-[color:var(--table-row-line)] px-4 py-3">
+              <h2 className="text-base font-semibold">
+                {reportData.driverName} - Барааны тайлан ({dateRangeLabel})
+              </h2>
+            </div>
+            <div className="overflow-x-auto p-0">
+              <div className={cn(tableCardClass, 'border-0')}>
+                <MTable>
+                  <MTableHeader>
+                    <MTableRow>
+                      <MTableHead>Барааны нэр</MTableHead>
+                      <MTableHead className="text-right">Нийт тоо</MTableHead>
+                      {reportData.statuses.map((status) => (
+                        <MTableHead key={status.id} className="text-right">
+                          {status.status}
+                        </MTableHead>
                       ))}
-                      <Table.Summary.Cell index={reportData.statuses.length + 2}>
-                        {totals.totalDeliveries}
-                      </Table.Summary.Cell>
-                    </Table.Summary.Row>
-                  </Table.Summary>
-                );
-              }}
-            />
-          </Card>
+                      <MTableHead className="text-right">Нийт хүргэлт</MTableHead>
+                    </MTableRow>
+                  </MTableHeader>
+                  <MTableBody>
+                    {reportData.goods.map((item) => (
+                      <MTableRow key={item.goodsName}>
+                        <MTableCell>{item.goodsName}</MTableCell>
+                        <MTableCell className="text-right tabular-nums">
+                          {item.totalNumber.toLocaleString()}
+                        </MTableCell>
+                        {reportData.statuses.map((status) => (
+                          <MTableCell key={status.id} className="text-right font-semibold tabular-nums">
+                            <span style={{ color: getStatusColor(status.color) }}>
+                              {item.statusCounts[status.id] || 0}
+                            </span>
+                          </MTableCell>
+                        ))}
+                        <MTableCell className="text-right font-semibold tabular-nums">
+                          {item.totalDeliveries}
+                        </MTableCell>
+                      </MTableRow>
+                    ))}
+                    <MTableRow className="bg-muted/40 font-semibold">
+                      <MTableCell>Нийт</MTableCell>
+                      <MTableCell className="text-right tabular-nums">
+                        {totalsRow.totalNumber.toLocaleString()}
+                      </MTableCell>
+                      {reportData.statuses.map((status) => (
+                        <MTableCell key={status.id} className="text-right tabular-nums">
+                          <span style={{ color: getStatusColor(status.color) }}>
+                            {totalsRow.statusTotals[status.id] || 0}
+                          </span>
+                        </MTableCell>
+                      ))}
+                      <MTableCell className="text-right tabular-nums">{totalsRow.totalDeliveries}</MTableCell>
+                    </MTableRow>
+                  </MTableBody>
+                </MTable>
+              </div>
+            </div>
+          </div>
         </div>
-      )}
+      ) : null}
 
-      {/* Empty State */}
-      {!loading && !reportData && hasFilters && !error && (
-        <Card className="summary-no-print">
-          <div style={{ textAlign: 'center', padding: '40px', color: '#999' }}>
-            Сонгосон хугацаанд мэдээлэл олдсонгүй
-          </div>
-        </Card>
-      )}
+      {!loading && !reportData && hasFilters && !error ? (
+        <div className={cn('summary-no-print py-10 text-center text-muted-foreground', cardClass)}>
+          Сонгосон хугацаанд мэдээлэл олдсонгүй
+        </div>
+      ) : null}
 
-      {/* Initial State - Show info when filters are not set */}
-      {!hasFilters && !loading && (
-        <Card className="summary-no-print">
-          <div style={{ textAlign: 'center', padding: '40px', color: '#999' }}>
-            {userRole === 3 
-              ? 'Огноо сонгоно уу'
-              : 'Жолооч болон огноо сонгоно уу'}
-          </div>
-        </Card>
-      )}
+      {!hasFilters && !loading ? (
+        <div className={cn('summary-no-print py-10 text-center text-muted-foreground', cardClass)}>
+          {userRole === 3 ? 'Огноо сонгоно уу' : 'Жолооч болон огноо сонгоно уу'}
+        </div>
+      ) : null}
     </div>
   );
 }

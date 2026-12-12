@@ -7,8 +7,8 @@ const app = express();
 // CORS: allow frontend origin(s). Chrome requires exact origin match.
 var allowedOrigins = [
   "https://1018.teensclub.mn",
-  "http://localhost:3000",
-  "http://127.0.0.1:3000"
+  "http://localhost:3020",
+  "http://127.0.0.1:3020",
 ];
 var corsOptions = {
   origin: function (origin, callback) {
@@ -19,7 +19,7 @@ var corsOptions = {
   credentials: false,
   methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
   allowedHeaders: ["Content-Type", "Authorization", "Accept"],
-  optionsSuccessStatus: 200
+  optionsSuccessStatus: 200,
 };
 
 // Answer preflight (OPTIONS) immediately so Chrome doesn't leave it pending
@@ -45,8 +45,25 @@ const { ensureUserSchema } = require("./app/utils/ensureUserSchema");
 db.sequelize
   .sync()
   .then(() => ensureUserSchema(db.sequelize))
-  .then(() => {
+  .then(async () => {
     console.log("Synced db.");
+    try {
+      const alters = [
+        `ALTER TABLE good_histories ADD COLUMN IF NOT EXISTS stock_after INTEGER DEFAULT NULL`,
+        `ALTER TABLE good_histories ADD COLUMN IF NOT EXISTS in_delivery_after INTEGER DEFAULT NULL`,
+        `ALTER TABLE good_histories ADD COLUMN IF NOT EXISTS delivered_after INTEGER DEFAULT NULL`,
+        `ALTER TABLE good_histories ADD COLUMN IF NOT EXISTS delivery_status INTEGER DEFAULT NULL`,
+        `ALTER TABLE goods ADD COLUMN IF NOT EXISTS price DECIMAL(10, 2) NOT NULL DEFAULT 0`,
+        `ALTER TABLE goods ADD COLUMN IF NOT EXISTS in_delivery INTEGER NOT NULL DEFAULT 0`,
+        `ALTER TABLE goods ADD COLUMN IF NOT EXISTS delivered INTEGER NOT NULL DEFAULT 0`,
+      ];
+      for (const sql of alters) {
+        await db.sequelize.query(sql);
+      }
+      console.log("good_histories balance columns ensured.");
+    } catch (alterErr) {
+      console.warn("good_histories column ensure skipped:", alterErr.message);
+    }
   })
   .catch((err) => {
     console.log("Failed to sync db: " + err.message);
@@ -90,7 +107,6 @@ require("./app/routes/category.routes")(app);
 require("./app/routes/privacy.routes")(app);
 require("./app/routes/rolePermission.routes")(app);
 
-
 // User-related routes
 require("./app/routes/user.routes")(app);
 //mobile
@@ -99,7 +115,7 @@ require("./app/routes/order.mobile.routes")(app);
 require("./app/routes/good.mobile.routes")(app);
 
 // Add error handling for undefined routes
-app.all('*', (req, res) => {
+app.all("*", (req, res) => {
   res.status(404).json({ message: "Route not found!" });
 });
 

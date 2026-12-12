@@ -1,23 +1,30 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
-import {
-  Table,
-  Button,
-  Space,
-  Input,
-  Drawer,
-  Form,
-  Tag,
-  App,
-} from 'antd';
-import type { ColumnsType } from 'antd/es/table';
-import {
-  EditOutlined,
-  DeleteOutlined,
-  ExclamationCircleOutlined,
-} from '@ant-design/icons';
+import React, { useEffect, useMemo, useState } from 'react';
+import { toast } from 'sonner';
 import dayjs from 'dayjs';
+import { Label } from '@/components/ui/label';
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { Button } from '@/components/ui/button';
+import {
+  AdminPage,
+  AdminToolbar,
+  AdminActionButton,
+  AdminSearchInput,
+  AdminInput,
+  AdminTable,
+  AdminTableActions,
+  AdminDrawer,
+  AdminStatusBadge,
+  AdminPagination,
+} from '@/components/admin';
+import type { AdminTableColumn } from '@/components/admin/AdminTable';
 
 interface Warehouse {
   id: number;
@@ -29,13 +36,15 @@ interface Warehouse {
 }
 
 export default function WarehousePage() {
-  const { modal, message } = App.useApp();
-  const [form] = Form.useForm();
   const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [editing, setEditing] = useState<Warehouse | null>(null);
+  const [formName, setFormName] = useState('');
+  const [search, setSearch] = useState('');
+  const [pagination, setPagination] = useState({ current: 1, pageSize: 10 });
+  const [deleteTarget, setDeleteTarget] = useState<Warehouse | null>(null);
 
   const apiBase = process.env.NEXT_PUBLIC_API_URL;
 
@@ -47,11 +56,11 @@ export default function WarehousePage() {
       if (result.success) {
         setWarehouses(result.data || []);
       } else {
-        message.error(result.message || 'Агуулах ачаалахад алдаа гарлаа');
+        toast.error(result.message || 'Агуулах ачаалахад алдаа гарлаа');
       }
     } catch (error) {
       console.error('Error fetching warehouses:', error);
-      message.error('Агуулах ачаалахад алдаа гарлаа');
+      toast.error('Агуулах ачаалахад алдаа гарлаа');
     } finally {
       setLoading(false);
     }
@@ -62,176 +71,196 @@ export default function WarehousePage() {
     fetchData();
   }, []);
 
+  const filteredData = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return warehouses;
+    return warehouses.filter((w) => w.name.toLowerCase().includes(q));
+  }, [warehouses, search]);
+
+  const pageData = useMemo(() => {
+    const start = (pagination.current - 1) * pagination.pageSize;
+    return filteredData.slice(start, start + pagination.pageSize);
+  }, [filteredData, pagination]);
+
   const openCreate = () => {
     setEditing(null);
-    form.resetFields();
+    setFormName('');
     setDrawerOpen(true);
   };
 
   const openEdit = (record: Warehouse) => {
     setEditing(record);
-    form.setFieldsValue({ name: record.name });
+    setFormName(record.name);
     setDrawerOpen(true);
   };
 
   const closeDrawer = () => {
     setDrawerOpen(false);
     setEditing(null);
-    form.resetFields();
+    setFormName('');
   };
 
   const handleSave = async () => {
+    if (!formName.trim()) {
+      toast.error('Агуулахын нэр оруулна уу');
+      return;
+    }
+    setSaving(true);
     try {
-      const values = await form.validateFields();
-      setSaving(true);
       const url = editing
         ? `${apiBase}/api/ware/${editing.id}`
         : `${apiBase}/api/ware`;
       const res = await fetch(url, {
         method: editing ? 'PATCH' : 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: values.name.trim() }),
+        body: JSON.stringify({ name: formName.trim() }),
       });
       const result = await res.json().catch(() => ({}));
       if (!res.ok || result.success === false) {
-        message.error(result.message || 'Хадгалахад алдаа гарлаа');
+        toast.error(result.message || 'Хадгалахад алдаа гарлаа');
         return;
       }
-      message.success(editing ? 'Агуулах шинэчлэгдлээ' : 'Агуулах үүслээ');
+      toast.success(editing ? 'Агуулах шинэчлэгдлээ' : 'Агуулах үүслээ');
       closeDrawer();
       await fetchData();
-    } catch (err) {
-      if (err && typeof err === 'object' && 'errorFields' in err) return;
-      message.error('Хадгалахад алдаа гарлаа');
+    } catch {
+      toast.error('Хадгалахад алдаа гарлаа');
     } finally {
       setSaving(false);
     }
   };
 
-  const handleDelete = (record: Warehouse) => {
+  const handleDeleteRequest = (record: Warehouse) => {
     const unused = record.unused !== false && !record.goodsCount && !record.requestCount;
     if (!unused) {
-      message.warning(
-        'Энэ агуулах ашиглагдаж байна. Бараа эсвэл хүсэлттэй агуулахаа устгах боломжгүй.'
+      toast.warning(
+        'Энэ агуулах ашиглагдаж байна. Бараа эсвэл хүсэлттэй агуулахаа устгах боломжгүй.',
       );
       return;
     }
-
-    modal.confirm({
-      title: 'Агуулах устгах уу?',
-      icon: <ExclamationCircleOutlined />,
-      content: `"${record.name}" устгагдана. Энэ үйлдлийг буцаах боломжгүй.`,
-      okText: 'Устгах',
-      okType: 'danger',
-      cancelText: 'Болих',
-      onOk: async () => {
-        const res = await fetch(`${apiBase}/api/ware/${record.id}`, {
-          method: 'DELETE',
-        });
-        const json = await res.json().catch(() => ({}));
-        if (!res.ok || json.success === false) {
-          message.error(json.message || 'Устгахад алдаа гарлаа');
-          throw new Error(json.message || 'Delete failed');
-        }
-        message.success('Агуулах устгагдлаа');
-        await fetchData();
-      },
-    });
+    setDeleteTarget(record);
   };
 
-  const columns: ColumnsType<Warehouse> = [
+  const confirmDelete = async () => {
+    if (!deleteTarget) return;
+    const res = await fetch(`${apiBase}/api/ware/${deleteTarget.id}`, {
+      method: 'DELETE',
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok || json.success === false) {
+      toast.error(json.message || 'Устгахад алдаа гарлаа');
+      return;
+    }
+    toast.success('Агуулах устгагдлаа');
+    setDeleteTarget(null);
+    await fetchData();
+  };
+
+  const columns: AdminTableColumn<Warehouse>[] = [
     {
+      key: 'createdAt',
       title: 'Үүссэн огноо',
-      dataIndex: 'createdAt',
-      render: (text: string) =>
-        text ? dayjs(text).format('YYYY-MM-DD HH:mm') : '—',
+      render: (row) =>
+        row.createdAt ? dayjs(row.createdAt).format('YYYY-MM-DD HH:mm') : '—',
     },
     {
+      key: 'name',
       title: 'Нэр',
-      dataIndex: 'name',
-      render: (name: string, record) => (
-        <Space>
-          <span>{name}</span>
-          {record.unused ? (
-            <Tag color="default">Ашиглагдаагүй</Tag>
-          ) : (
-            <Tag color="blue">
-              {(record.goodsCount || 0) + (record.requestCount || 0)} бараа/хүсэлт
-            </Tag>
-          )}
-        </Space>
+      render: (row) => (
+        <span className="inline-flex flex-wrap items-center gap-2">
+          <span>{row.name}</span>
+          <AdminStatusBadge
+            state={row.unused ? 'inactive' : 'active'}
+            label={
+              row.unused
+                ? 'Ашиглагдаагүй'
+                : `${(row.goodsCount || 0) + (row.requestCount || 0)} бараа/хүсэлт`
+            }
+          />
+        </span>
       ),
     },
     {
-      title: 'Үйлдэл',
       key: 'actions',
-      width: 200,
-      render: (_, record) => (
-        <Space>
-          <Button
-            type="link"
-            icon={<EditOutlined />}
-            onClick={() => openEdit(record)}
-          >
-            Засах
-          </Button>
-          <Button
-            type="link"
-            danger
-            icon={<DeleteOutlined />}
-            disabled={!record.unused}
-            onClick={() => handleDelete(record)}
-          >
-            Устгах
-          </Button>
-        </Space>
+      title: 'Үйлдэл',
+      className: 'w-[100px]',
+      render: (row) => (
+        <AdminTableActions
+          onEdit={() => openEdit(row)}
+          onDelete={() => handleDeleteRequest(row)}
+          deleteDisabled={
+            row.unused === false || !!(row.goodsCount || row.requestCount)
+          }
+        />
       ),
     },
   ];
 
   return (
-    <div style={{ paddingBottom: 40 }}>
-      <h1 style={{ marginBottom: 24 }}>Агуулах</h1>
-
-      <Space style={{ marginBottom: 16 }} wrap>
-        <Button type="primary" onClick={openCreate}>
-          + Агуулах үүсгэх
-        </Button>
-      </Space>
-
-      <Table
-        columns={columns}
-        dataSource={warehouses}
-        rowKey="id"
-        loading={loading}
-        pagination={{
-          position: ['topRight'],
-          showSizeChanger: true,
-        }}
+    <AdminPage title="Агуулах">
+      <AdminToolbar
+        filters={
+          <AdminSearchInput
+            placeholder="Нэрээр хайх..."
+            value={search}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setPagination((p) => ({ ...p, current: 1 }));
+            }}
+          />
+        }
+        actions={
+          <AdminActionButton onClick={openCreate}>+ Агуулах үүсгэх</AdminActionButton>
+        }
       />
 
-      <Drawer
+      <AdminTable columns={columns} data={pageData} rowKey="id" loading={loading} compact />
+
+      <AdminPagination
+        current={pagination.current}
+        pageSize={pagination.pageSize}
+        total={filteredData.length}
+        onChange={(page, pageSize) => setPagination({ current: page, pageSize })}
+      />
+
+      <AdminDrawer
         title={editing ? 'Агуулах засах' : 'Агуулах үүсгэх'}
-        placement="right"
         open={drawerOpen}
         onClose={closeDrawer}
-        width={400}
+        onSubmit={handleSave}
+        submitText={editing ? 'Хадгалах' : 'Үүсгэх'}
+        submitLoading={saving}
+        widthClass="sm:max-w-md"
       >
-        <Form form={form} layout="vertical">
-          <Form.Item
-            label="Агуулахын нэр"
-            name="name"
-            rules={[{ required: true, message: 'Агуулахын нэр оруулна уу' }]}
-          >
-            <Input placeholder="Нэр оруулах" />
-          </Form.Item>
-          <Form.Item>
-            <Button type="primary" onClick={handleSave} loading={saving} block>
-              {editing ? 'Хадгалах' : 'Үүсгэх'}
+        <div className="space-y-2">
+          <Label htmlFor="ware-name">Агуулахын нэр</Label>
+          <AdminInput
+            id="ware-name"
+            placeholder="Нэр оруулах"
+            value={formName}
+            onChange={(e) => setFormName(e.target.value)}
+          />
+        </div>
+      </AdminDrawer>
+
+      <Dialog open={!!deleteTarget} onOpenChange={(open) => !open && setDeleteTarget(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Агуулах устгах уу?</DialogTitle>
+          </DialogHeader>
+          <p className="text-sm text-muted-foreground">
+            &quot;{deleteTarget?.name}&quot; устгагдана. Энэ үйлдлийг буцаах боломжгүй.
+          </p>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setDeleteTarget(null)}>
+              Болих
             </Button>
-          </Form.Item>
-        </Form>
-      </Drawer>
-    </div>
+            <Button type="button" variant="destructive" onClick={() => void confirmDelete()}>
+              Устгах
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </AdminPage>
   );
 }

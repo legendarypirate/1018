@@ -2,7 +2,7 @@ const jwt = require("jsonwebtoken");
 const bcrypt = require("bcryptjs"); // Using bcryptjs for hashing and comparing passwords
 const db = require("../models");
 const User = db.users;  // Assuming your users table is named 'users'
-const secretKey = 'your_secret_key';  // You can store this key in .env for better security
+const { JWT_SECRET, JWT_EXPIRES_IN } = require("../constants/jwt");
 const axios = require("axios");
 const getPermissionsForRole = db.role_permissions;  // Assuming your users table is named 'users'
 
@@ -32,7 +32,7 @@ exports.register = async (req, res) => {
     });
 
     // Generate JWT token
-    const token = jwt.sign({ id: newUser.id, username: newUser.username, role: newUser.role }, secretKey, { expiresIn: "30m" });
+    const token = jwt.sign({ id: newUser.id, username: newUser.username, role: newUser.role }, JWT_SECRET, { expiresIn: JWT_EXPIRES_IN });
 
     res.status(201).json({
       success: true,
@@ -92,7 +92,7 @@ exports.login = async (req, res) => {
       permissions,
     };
 
-    const token = jwt.sign(tokenPayload, secretKey, { expiresIn: "30m" });
+    const token = jwt.sign(tokenPayload, JWT_SECRET, { expiresIn: JWT_EXPIRES_IN });
 
     res.json({
       success: true,
@@ -135,7 +135,7 @@ exports.mobile_login = async (req, res) => {
       return res.status(403).json({ message: "Your account has been disabled. Please contact admin." });
     }
 
-    const token = jwt.sign({ id: user.id, phone: user.phone, role: user.role_id }, secretKey, { expiresIn: "30m" });
+    const token = jwt.sign({ id: user.id, phone: user.phone, role: user.role_id }, JWT_SECRET, { expiresIn: JWT_EXPIRES_IN });
 
     res.json({
       success: true,
@@ -159,7 +159,7 @@ exports.verifyToken = (req, res, next) => {
     return res.status(401).json({ message: "Token is missing!" });
   }
 
-  jwt.verify(token, secretKey, (err, decoded) => {
+  jwt.verify(token, JWT_SECRET, (err, decoded) => {
     if (err) {
       return res.status(401).json({ message: "Token is invalid!" });
     }
@@ -203,8 +203,8 @@ exports.mobile_register = async (req, res) => {
     // Generate JWT token
     const token = jwt.sign(
       { id: newUser.id, username: newUser.username, phone: newUser.phone },
-      secretKey,
-      { expiresIn: "30m" }
+      JWT_SECRET,
+      { expiresIn: JWT_EXPIRES_IN }
     );
 
     // Send OTP via SMS

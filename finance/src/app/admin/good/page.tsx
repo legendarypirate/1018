@@ -1,344 +1,485 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
-import { Table, Button, Space, Drawer, Form, Input, Select, Modal, notification } from 'antd';
-import type { ColumnsType } from 'antd/es/table';
-import { EditOutlined, DeleteOutlined, CloseOutlined } from '@ant-design/icons';
+import React, { useEffect, useMemo, useState } from 'react';
+import { toast } from 'sonner';
+import { BarChart3, DollarSign } from 'lucide-react';
+import GoodSalesReportDrawer from './components/GoodSalesReportDrawer';
+import { Good, GoodStockBucket, Ware } from './types/good';
+import {
+  fetchGoods,
+  fetchWares,
+  fetchDefaultMerchantId,
+  createGood,
+  deleteGood,
+  updateGoodPrice,
+  updateStock,
+} from './services/good.service';
+import GoodHistoryDrawer from './components/GoodHistoryDrawer';
+import GoodDeliveriesDrawer from './components/GoodDeliveriesDrawer';
+import { Button } from '@/components/ui/button';
+import { Label } from '@/components/ui/label';
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import {
+  AdminPage,
+  AdminToolbar,
+  AdminActionButton,
+  AdminSearchInput,
+  AdminTable,
+  AdminDrawer,
+  AdminTableActions,
+  AdminFilterSelect,
+  AdminInput,
+  AdminPagination,
+} from '@/components/admin';
+import type { AdminTableColumn } from '@/components/admin/AdminTable';
 
-const { Option } = Select;
-
-interface Good {
-  id: number;
-  stock: number;
-  name: string;
-  merchant_id: number;
-  ware_id: number;
-  createdAt: string;
-  updatedAt: string;
-  merchant: {
-    id: number;
-    username: string;
-  };
-  ware: {
-    id: number;
-    name: string;
-  };
-}
-
-export default function UsersPage() {
-  const [good, setGood] = useState<Good[]>([]);
+export default function GoodPage() {
+  const [goods, setGoods] = useState<Good[]>([]);
+  const [filteredGoods, setFilteredGoods] = useState<Good[]>([]);
   const [loading, setLoading] = useState(false);
-  const [drawerVisible, setDrawerVisible] = useState(false);
-  const [form] = Form.useForm();
-  const [merchants, setMerchants] = useState([]);
-  const [wares, setWares] = useState([]);
-  const [selectedGood, setSelectedGood] = useState<Good | null>(null);
-  const [modalVisible, setModalVisible] = useState(false);
-  const [user, setUser] = useState<any>(null);
-  const [username, setUsername] = useState<string | null>(null);
+  const [searchTerm, setSearchTerm] = useState('');
+  const [wares, setWares] = useState<Ware[]>([]);
+  const [merchantId, setMerchantId] = useState<number | null>(null);
 
-  const isMerchant = user?.role === 2;
-  const merchantId = isMerchant ? user?.id : null;
+  const [createOpen, setCreateOpen] = useState(false);
+  const [createName, setCreateName] = useState('');
+  const [createPrice, setCreatePrice] = useState('');
+  const [createStock, setCreateStock] = useState('0');
+  const [createWareId, setCreateWareId] = useState('');
+
+  const [stockOpen, setStockOpen] = useState(false);
+  const [stockType, setStockType] = useState('');
+  const [stockAmount, setStockAmount] = useState('');
+
+  const [priceOpen, setPriceOpen] = useState(false);
+  const [priceValue, setPriceValue] = useState('');
+
+  const [deleteTarget, setDeleteTarget] = useState<Good | null>(null);
+
+  const [selectedGood, setSelectedGood] = useState<Good | null>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [deliveriesOpen, setDeliveriesOpen] = useState(false);
+  const [deliveriesType, setDeliveriesType] = useState<GoodStockBucket | null>(null);
+  const [salesReportOpen, setSalesReportOpen] = useState(false);
+
+  const [pagination, setPagination] = useState({ current: 1, pageSize: 100 });
+
+  const loadData = async () => {
+    setLoading(true);
+    try {
+      const [goodsData, waresData, mid] = await Promise.all([
+        fetchGoods(),
+        fetchWares(),
+        fetchDefaultMerchantId(),
+      ]);
+      setGoods(goodsData);
+      setFilteredGoods(goodsData);
+      setWares(waresData);
+      setMerchantId(mid);
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : 'Өгөгдөл ачааллахад алдаа гарлаа');
+    } finally {
+      setLoading(false);
+    }
+  };
 
   useEffect(() => {
     document.title = 'Агуулахын бараа';
-
-    const fetchInitialData = async () => {
-      setLoading(true);
-      try {
-        // Get user from localStorage
-        const userData = typeof window !== 'undefined' ? localStorage.getItem('user') : null;
-        const parsedUser = userData ? JSON.parse(userData) : null;
-        setUser(parsedUser);
-        setUsername(typeof window !== 'undefined' ? localStorage.getItem('username') : null);
-
-        // Goods with optional merchant_id filter
-        let goodsUrl = `${process.env.NEXT_PUBLIC_API_URL}/api/good`;
-        if (parsedUser?.role === 2) {
-          goodsUrl += `?merchant_id=${parsedUser.id}`;
-        }
-
-        const goodsRes = await fetch(goodsUrl);
-        const goodsResult = await goodsRes.json();
-        if (goodsResult.success) {
-          setGood(goodsResult.data);
-        }
-
-        // Users (merchants)
-        const userRes = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/user`);
-        const userResult = await userRes.json();
-        if (userResult.success) {
-          setMerchants(userResult.data.filter((u: any) => u.role_id === 2));
-        }
-
-        // Wares
-        const wareRes = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/ware`);
-        const wareResult = await wareRes.json();
-        if (wareResult.success) {
-          setWares(wareResult.data);
-        }
-      } catch (err) {
-        console.error('Fetch error:', err);
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    fetchInitialData();
+    loadData();
   }, []);
 
-  const handleCreateGood = () => {
-    setDrawerVisible(true);
+  useEffect(() => {
+    let list = goods;
+    if (searchTerm.trim()) {
+      const q = searchTerm.toLowerCase().trim();
+      list = list.filter((g) => g.name.toLowerCase().includes(q));
+    }
+    setFilteredGoods(list);
+    setPagination((p) => ({ ...p, current: 1 }));
+  }, [searchTerm, goods]);
+
+  const pageData = useMemo(() => {
+    const start = (pagination.current - 1) * pagination.pageSize;
+    return filteredGoods.slice(start, start + pagination.pageSize);
+  }, [filteredGoods, pagination]);
+
+  const resetCreateForm = () => {
+    setCreateName('');
+    setCreatePrice('');
+    setCreateStock('0');
+    setCreateWareId('');
   };
 
-  const handleDrawerClose = () => {
-    setDrawerVisible(false);
-    form.resetFields();
+  const openStock = (good: Good) => {
+    setSelectedGood(good);
+    setStockType('');
+    setStockAmount('');
+    setStockOpen(true);
   };
 
-  const openNotification = (type: 'success' | 'error' | 'warning', messageText: string) => {
-    let backgroundColor = '#52c41a'; // default green
-    if (type === 'error') backgroundColor = '#ff4d4f';
-    else if (type === 'warning') backgroundColor = '#fa8c16';
-
-    notification.open({
-      message: null,
-      description: <div style={{ color: 'white' }}>{messageText}</div>,
-      duration: 4,
-      style: {
-        backgroundColor,
-        borderRadius: '4px',
-      },
-      closeIcon: <CloseOutlined style={{ color: '#fff' }} />,
-    });
+  const openPrice = (good: Good) => {
+    setSelectedGood(good);
+    setPriceValue(String(Number(good.price) || 0));
+    setPriceOpen(true);
   };
 
-  const handleStockUpdate = async (values: { type: number; amount: number }) => {
+  const openDeliveries = (good: Good, type: GoodStockBucket) => {
+    setSelectedGood(good);
+    setDeliveriesType(type);
+    setDeliveriesOpen(true);
+  };
+
+  const handleCreate = async () => {
+    if (!merchantId) {
+      toast.error('Дэлгүүр тодорхойгүй');
+      return;
+    }
+    if (!createName.trim() || !createPrice || !createWareId) {
+      toast.error('Бүх заавал талбарыг бөглөнө үү');
+      return;
+    }
+    try {
+      const payload = {
+        name: createName.trim(),
+        merchant_id: merchantId,
+        stock: Number(createStock) || 0,
+        price: Number(createPrice) || 0,
+        ware_id: Number(createWareId),
+      };
+      const created = await createGood(payload);
+      const wareMeta = wares.find((w) => w.id === payload.ware_id);
+      setGoods((prev) => [
+        ...prev,
+        {
+          ...created,
+          ware:
+            created.ware ??
+            (wareMeta ? { id: wareMeta.id, name: wareMeta.name } : created.ware),
+        },
+      ]);
+      toast.success('Бараа амжилттай үүсгэгдлээ');
+      setCreateOpen(false);
+      resetCreateForm();
+    } catch (err: unknown) {
+      if (err instanceof Error && err.message) toast.error(err.message);
+    }
+  };
+
+  const confirmDelete = async () => {
+    if (!deleteTarget) return;
+    try {
+      await deleteGood(deleteTarget.id);
+      setGoods((prev) => prev.filter((g) => g.id !== deleteTarget.id));
+      toast.success('Устгагдлаа');
+      setDeleteTarget(null);
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : 'Устгахад алдаа гарлаа');
+    }
+  };
+
+  const handleStockSave = async () => {
     if (!selectedGood) return;
-
+    if (!stockType || !stockAmount) {
+      toast.error('Төрөл болон тоо оруулна уу');
+      return;
+    }
     try {
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/good/${selectedGood.id}/stock`, {
-        method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          id: selectedGood.id,
-          type: values.type,
-          amount: Number(values.amount),
-        }),
+      const type = Number(stockType) as 1 | 2;
+      const amount = Number(stockAmount);
+      const updated = await updateStock({
+        id: selectedGood.id,
+        type,
+        amount,
       });
-
-      const result = await response.json();
-      if (result.success) {
-        setGood((prevGoods) =>
-          prevGoods.map((good) =>
-            good.id === selectedGood.id ? { ...good, stock: result.data.stock } : good
-          )
-        );
-        setModalVisible(false);
-
-        if (values.type === 1) {
-          openNotification('success', 'Амжилттай орлогодолоо');
-        } else if (values.type === 2) {
-          openNotification('warning', 'Амжилттай зарлагадлаа');
-        }
-      } else {
-        Modal.error({ title: 'Error', content: result.message });
-      }
-    } catch (error) {
-      console.error('Error updating stock:', error);
-      Modal.error({ title: 'Error', content: 'Failed to update stock' });
+      setGoods((prev) =>
+        prev.map((g) =>
+          g.id === selectedGood.id
+            ? {
+                ...g,
+                stock: updated.stock,
+                in_delivery: updated.in_delivery,
+                delivered: updated.delivered,
+              }
+            : g,
+        ),
+      );
+      toast.success(type === 1 ? 'Амжилттай орлогодолоо' : 'Амжилттай зарлагадлаа');
+      setStockOpen(false);
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : 'Алдаа гарлаа');
     }
   };
 
-  const handleFormSubmit = async () => {
+  const handlePriceSave = async () => {
+    if (!selectedGood) return;
+    const price = Number(priceValue);
+    if (Number.isNaN(price)) {
+      toast.error('Үнэ оруулна уу');
+      return;
+    }
     try {
-      const values = await form.validateFields();
-
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/good`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(values),
-      });
-
-      const result = await response.json();
-
-      if (response.ok) {
-        setGood((prev) => [...prev, result.data]);
-        handleDrawerClose();
-      } else {
-        console.error('Failed to create good:', result.message);
-      }
-    } catch (error) {
-      console.error('Validation or request failed:', error);
+      const updated = await updateGoodPrice(selectedGood.id, price);
+      setGoods((prev) =>
+        prev.map((g) =>
+          g.id === selectedGood.id ? { ...g, price: Number(updated.price ?? price) } : g,
+        ),
+      );
+      toast.success('Үнэ шинэчлэгдлээ');
+      setPriceOpen(false);
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : 'Алдаа гарлаа');
     }
   };
 
-  const columns: ColumnsType<Good> = [
+  const CountLink: React.FC<{ value: number; onClick?: () => void }> = ({ value, onClick }) => {
+    const n = Number(value) || 0;
+    if (!onClick || n <= 0) return <span>{n}</span>;
+    return (
+      <Button type="button" variant="link" className="h-auto p-0 font-semibold" onClick={onClick}>
+        {n}
+      </Button>
+    );
+  };
+
+  const columns: AdminTableColumn<Good>[] = [
     {
+      key: 'ware',
       title: 'Агуулах',
-      dataIndex: ['ware', 'name'],
+      render: (row) => row.ware?.name ?? '—',
     },
+    { key: 'name', title: 'Барааны нэр', dataIndex: 'name' },
     {
-      title: 'Дэлгүүр',
-      dataIndex: ['merchant', 'username'],
+      key: 'price',
+      title: 'Үнэ',
+      render: (row) => (
+        <Button
+          type="button"
+          variant="link"
+          className="h-auto p-0 gap-1"
+          onClick={() => openPrice(row)}
+        >
+          <DollarSign className="h-4 w-4" />
+          {`${Number(row.price || 0).toLocaleString()} ₮`}
+        </Button>
+      ),
     },
+    { key: 'stock', title: 'Үлдэгдэл', render: (row) => row.stock || 0 },
     {
-      title: 'Барааны нэр',
-      dataIndex: 'name',
+      key: 'in_delivery',
+      title: 'Хүргэлтэнд',
+      render: (row) => (
+        <CountLink value={row.in_delivery} onClick={() => openDeliveries(row, 'in_delivery')} />
+      ),
     },
+    { key: 'delivered', title: 'Хүргэгдсэн', render: (row) => row.delivered || 0 },
     {
-      title: 'Үлдэгдэл',
-      dataIndex: 'stock',
-    },
-    {
-      title: 'Actions',
       key: 'actions',
-      render: (_, record) => (
-        <Space>
-          <Button
-            type="link"
-            icon={<EditOutlined />}
-            onClick={() => {
-              setSelectedGood(record);
-              setModalVisible(true);
-            }}
-          >
-            Орлогодох
-          </Button>
-          <Button
-            type="link"
-            danger
-            icon={<DeleteOutlined />}
-            onClick={() => alert(`Delete ${record.id}`)}
-          >
-            Устгах
-          </Button>
-        </Space>
+      title: 'Үйлдэл',
+      className: 'w-[120px]',
+      render: (row) => (
+        <AdminTableActions
+          onEdit={() => openStock(row)}
+          onDelete={() => setDeleteTarget(row)}
+          onHistory={() => {
+            setSelectedGood(row);
+            setHistoryOpen(true);
+          }}
+        />
       ),
     },
   ];
 
   return (
-    <div>
-      <h1 style={{ marginBottom: 24 }}>Агуулахын бараа</h1>
-      <Space style={{ marginBottom: 16, width: '100%' }} wrap>
-        <Button
-          type="primary"
-          style={{ marginLeft: 'auto' }}
-          onClick={handleCreateGood}
-        >
-          + Бараа үүсгэх
-        </Button>
-      </Space>
+    <AdminPage title="Агуулахын бараа">
+      <AdminToolbar
+        filters={
+          <AdminSearchInput
+            placeholder="Барааны нэрээр хайх..."
+            value={searchTerm}
+            onChange={(e) => setSearchTerm(e.target.value)}
+          />
+        }
+        actions={
+          <>
+            <Button type="button" variant="outline" onClick={() => setSalesReportOpen(true)}>
+              <BarChart3 className="h-4 w-4 mr-2" />
+              Барааны тайлан
+            </Button>
+            <AdminActionButton onClick={() => setCreateOpen(true)}>+ Бараа үүсгэх</AdminActionButton>
+          </>
+        }
+      />
 
-      <Table columns={columns} dataSource={good} rowKey="id" loading={loading} />
+      <AdminTable rowKey="id" loading={loading} columns={columns} data={pageData} compact />
 
-      <Drawer
+      <AdminPagination
+        current={pagination.current}
+        pageSize={pagination.pageSize}
+        total={filteredGoods.length}
+        pageSizeOptions={[50, 100, 200, 500]}
+        onChange={(current, pageSize) => setPagination({ current, pageSize })}
+      />
+
+      <AdminDrawer
         title="Бараа үүсгэх"
-        width={400}
-        onClose={handleDrawerClose}
-        visible={drawerVisible}
-        bodyStyle={{ paddingBottom: 80 }}
+        widthClass="sm:max-w-md"
+        open={createOpen}
+        onClose={() => {
+          setCreateOpen(false);
+          resetCreateForm();
+        }}
+        onSubmit={handleCreate}
+        submitText="Хадгалах"
       >
-        <Form layout="vertical" form={form} onFinish={handleFormSubmit}>
-          <Form.Item name="name" label="Барааны нэр" rules={[{ required: true }]}>
-            <Input placeholder="Барааны нэр" />
-          </Form.Item>
-          <Form.Item name="stock" label="Үлдэгдэл" rules={[{ required: true }]}>
-            <Input type="number" placeholder="Үлдэгдэл" />
-          </Form.Item>
+        <div className="space-y-4">
+          <div className="space-y-2">
+            <Label htmlFor="good-name">Барааны нэр</Label>
+            <AdminInput id="good-name" value={createName} onChange={(e) => setCreateName(e.target.value)} />
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="good-price">Үнэ (₮)</Label>
+            <AdminInput
+              id="good-price"
+              type="number"
+              min={0}
+              value={createPrice}
+              onChange={(e) => setCreatePrice(e.target.value)}
+            />
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="good-stock">Үлдэгдэл</Label>
+            <AdminInput
+              id="good-stock"
+              type="number"
+              min={0}
+              value={createStock}
+              onChange={(e) => setCreateStock(e.target.value)}
+            />
+          </div>
+          <div className="space-y-2">
+            <Label>Агуулах</Label>
+            <AdminFilterSelect
+              placeholder="Агуулах сонгох"
+              value={createWareId}
+              onValueChange={setCreateWareId}
+              options={wares.map((w) => ({ value: String(w.id), label: w.name }))}
+            />
+          </div>
+        </div>
+      </AdminDrawer>
 
-          {isMerchant ? (
-            <>
-              <Form.Item label="Дэлгүүр">
-                <div
-                  style={{
-                    padding: '4px 11px',
-                    border: '1px solid #d9d9d9',
-                    borderRadius: 2,
-                    backgroundColor: '#f5f5f5',
-                    color: 'rgba(0, 0, 0, 0.85)',
-                    minHeight: 32,
-                  }}
-                >
-                  {username}
-                </div>
-              </Form.Item>
-              <Form.Item name="merchant_id" initialValue={merchantId} hidden>
-                <Input />
-              </Form.Item>
-            </>
-          ) : (
-            <Form.Item
-              name="merchant_id"
-              label="Дэлгүүр"
-              rules={[{ required: true, message: 'Дэлгүүр сонгоно уу!' }]}
-            >
-              <Select placeholder="Дэлгүүр сонгох">
-                {merchants.map((merchant: any) => (
-                  <Option key={merchant.id} value={merchant.id}>
-                    {merchant.username}
-                  </Option>
-                ))}
-              </Select>
-            </Form.Item>
-          )}
-
-          <Form.Item name="ware_id" label="Агуулах" rules={[{ required: true }]}>
-            <Select placeholder="Агуулах сонгох">
-              {wares.map((ware: any) => (
-                <Option key={ware.id} value={ware.id}>
-                  {ware.name}
-                </Option>
-              ))}
-            </Select>
-          </Form.Item>
-
-          <Form.Item>
-            <Button type="primary" htmlType="submit" block>
+      <Dialog open={stockOpen} onOpenChange={(open) => !open && setStockOpen(false)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Орлого эсвэл Зарлага</DialogTitle>
+          </DialogHeader>
+          <p className="text-sm">
+            <strong>Бараа:</strong> {selectedGood?.name}
+          </p>
+          <div className="space-y-4 py-2">
+            <div className="space-y-2">
+              <Label>Төрөл</Label>
+              <AdminFilterSelect
+                placeholder="Төрөл сонгох"
+                value={stockType}
+                onValueChange={setStockType}
+                options={[
+                  { value: '1', label: 'Орлого' },
+                  { value: '2', label: 'Зарлага' },
+                ]}
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="stock-amount">Тоо хэмжээ</Label>
+              <AdminInput
+                id="stock-amount"
+                type="number"
+                min={1}
+                value={stockAmount}
+                onChange={(e) => setStockAmount(e.target.value)}
+              />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setStockOpen(false)}>
+              Болих
+            </Button>
+            <Button type="button" onClick={() => void handleStockSave()}>
               Хадгалах
             </Button>
-          </Form.Item>
-        </Form>
-      </Drawer>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
-      <Modal
-        title={`Орлого эсвэл Зарлага`}
-        visible={modalVisible}
-        onCancel={() => setModalVisible(false)}
-        footer={null}
-        centered
-      >
-        <p><strong>Бараа:</strong> {selectedGood?.name}</p>
-        <Form onFinish={handleStockUpdate} layout="vertical">
-          <Form.Item
-            name="type"
-            label="Төрөл"
-            rules={[{ required: true, message: 'Төрлийг сонгоно уу' }]}
-          >
-            <Select placeholder="Төрөл сонгох">
-              <Option value={1}>Орлого</Option>
-              <Option value={2}>Зарлага</Option>
-            </Select>
-          </Form.Item>
-          <Form.Item
-            name="amount"
-            label="Тоо хэмжээ"
-            rules={[{ required: true, message: 'Тоо хэмжээг оруулна уу' }]}
-          >
-            <Input type="number" placeholder="Тоо хэмжээ" />
-          </Form.Item>
-          <Form.Item>
-            <Button type="primary" htmlType="submit" block>
+      <Dialog open={priceOpen} onOpenChange={(open) => !open && setPriceOpen(false)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Үнэ засах</DialogTitle>
+          </DialogHeader>
+          <p className="text-sm">
+            <strong>Бараа:</strong> {selectedGood?.name}
+          </p>
+          <div className="space-y-2 py-2">
+            <Label htmlFor="edit-price">Үнэ (₮)</Label>
+            <AdminInput
+              id="edit-price"
+              type="number"
+              min={0}
+              value={priceValue}
+              onChange={(e) => setPriceValue(e.target.value)}
+            />
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setPriceOpen(false)}>
+              Болих
+            </Button>
+            <Button type="button" onClick={() => void handlePriceSave()}>
               Хадгалах
             </Button>
-          </Form.Item>
-        </Form>
-      </Modal>
-    </div>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={!!deleteTarget} onOpenChange={(open) => !open && setDeleteTarget(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Бараа устгах</DialogTitle>
+          </DialogHeader>
+          <p className="text-sm text-muted-foreground">
+            Та &quot;{deleteTarget?.name}&quot; барааг устгахдаа итгэлтэй байна уу?
+          </p>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setDeleteTarget(null)}>
+              Цуцлах
+            </Button>
+            <Button type="button" variant="destructive" onClick={() => void confirmDelete()}>
+              Устгах
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <GoodSalesReportDrawer
+        open={salesReportOpen}
+        onClose={() => setSalesReportOpen(false)}
+        merchantId={merchantId}
+      />
+      <GoodHistoryDrawer open={historyOpen} onClose={() => setHistoryOpen(false)} good={selectedGood} />
+      <GoodDeliveriesDrawer
+        open={deliveriesOpen}
+        onClose={() => {
+          setDeliveriesOpen(false);
+          setDeliveriesType(null);
+        }}
+        good={selectedGood}
+        type={deliveriesType}
+      />
+    </AdminPage>
   );
 }

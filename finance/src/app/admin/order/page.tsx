@@ -1,124 +1,167 @@
 'use client';
 
-import React, { useState, useMemo,useEffect } from 'react';
-import { Table, Button, Space, Input, DatePicker, Drawer, Form ,Select,Tag,Modal} from 'antd';
-import type { ColumnsType } from 'antd/es/table';
-import { EditOutlined, DeleteOutlined } from '@ant-design/icons';
+import React, { useState, useMemo, useEffect } from 'react';
+import { toast } from 'sonner';
 import dayjs, { Dayjs } from 'dayjs';
 import isSameOrAfter from 'dayjs/plugin/isSameOrAfter';
 import isSameOrBefore from 'dayjs/plugin/isSameOrBefore';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Label } from '@/components/ui/label';
+import { cn } from '@/lib/utils';
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { AdminDrawer } from '@/components/admin';
+import {
+  MCheckbox,
+  MInput,
+  MSelect,
+  MDatepicker,
+  MFilters,
+  type FilterField,
+  MTable,
+  MTableBody,
+  MTableCell,
+  MTableHead,
+  MTableHeader,
+  MTableRow,
+  TableFooter,
+  tableCardClass,
+} from '@/components/custom';
+import { Loader2 } from 'lucide-react';
 
-const { Option } = Select;
-
-const { RangePicker } = DatePicker;
 dayjs.extend(isSameOrAfter);
 dayjs.extend(isSameOrBefore);
+
+const API = process.env.NEXT_PUBLIC_API_URL || '';
+
 interface Order {
   id: number;
   phone: string;
   address: string;
-  status: number | string; // This is still the numeric or string status
+  status: number | string;
   comment: string;
-  driver: {
-    username: string;
-  };
+  driver: { username: string };
   createdAt: string;
-  merchant: {
-    username: string;
-  };
-  status_name: {        // This field contains status and color information
-    status: string;
-    color: string;
-  };
+  merchant: { username: string };
+  status_name: { status: string; color: string };
 }
+
 interface Status {
   id: number;
   label: string;
   color: string;
 }
 
+const STATUS_COLORS: Record<string, string> = {
+  orange: '#fa8c16',
+  blue: '#1890ff',
+  green: '#52c41a',
+  red: '#ff4d4f',
+  gray: '#8c8c8c',
+};
 
-
-export default function DeliveryPage() {
-  const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
+export default function OrderPage() {
+  const [selectedRowKeys, setSelectedRowKeys] = useState<number[]>([]);
   const [merchantFilter, setMerchantFilter] = useState('');
-  const [dateRange, setDateRange] = useState<[Dayjs | null, Dayjs | null]>([null, null]);
+  const [dateStart, setDateStart] = useState<string>('');
+  const [dateEnd, setDateEnd] = useState<string>('');
   const [isModalVisible, setIsModalVisible] = useState(false);
-  const [form] = Form.useForm();
   const [isDrawerVisible, setIsDrawerVisible] = useState(false);
   const [merchants, setMerchants] = useState<{ id: number; username: string }[]>([]);
   const [orderData, setOrderData] = useState<Order[]>([]);
   const [drivers, setDrivers] = useState<{ id: number; username: string }[]>([]);
-  const [selectedDriverId, setSelectedDriverId] = useState<number | null>(null);
+  const [selectedDriverId, setSelectedDriverId] = useState<string | null>(null);
   const [pagination, setPagination] = useState({ current: 1, pageSize: 10, total: 0 });
   const [permissions, setPermissions] = useState<string[]>([]);
+  const [phoneFilter, setPhoneFilter] = useState('');
+  const [selectedStatuses, setSelectedStatuses] = useState<number[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [drawerForm, setDrawerForm] = useState({
+    merchantId: '',
+    phone: '',
+    address: '',
+    comment: '',
+  });
+  const [submitting, setSubmitting] = useState(false);
 
   const userData = typeof window !== 'undefined' ? localStorage.getItem('user') : null;
   const user = userData ? JSON.parse(userData) : null;
   const isMerchant = user?.role === 2;
-  const username = typeof window !== 'undefined' ? localStorage.getItem('username') : null;;
-  const merchantId = isMerchant ? user.id : null;
-  const [statusList, setStatusList] = useState<Status[]>([
+  const username = typeof window !== 'undefined' ? localStorage.getItem('username') : null;
+  const merchantId = isMerchant ? user?.id : null;
+
+  const [statusList] = useState<Status[]>([
     { id: 1, label: 'Шинэ', color: 'orange' },
     { id: 2, label: 'Жолоочид', color: 'blue' },
     { id: 3, label: 'Хүргэсэн', color: 'green' },
     { id: 4, label: 'Цуцалсан', color: 'red' },
   ]);
-    const [selectedStatuses, setSelectedStatuses] = useState<number[]>([]);
-  const [phoneFilter, setPhoneFilter] = useState('');
+
+  const dateRange: [Dayjs | null, Dayjs | null] = useMemo(
+    () => [
+      dateStart ? dayjs(dateStart) : null,
+      dateEnd ? dayjs(dateEnd) : null,
+    ],
+    [dateStart, dateEnd],
+  );
 
   const toggleStatus = (id: number) => {
     setSelectedStatuses((prev) =>
-      prev.includes(id) ? prev.filter((s) => s !== id) : [...prev, id]
+      prev.includes(id) ? prev.filter((s) => s !== id) : [...prev, id],
     );
+    setPagination((p) => ({ ...p, current: 1 }));
   };
+
   useEffect(() => {
     document.title = 'Татан авалт';
-  
-    if (isMerchant) {
-      form.setFieldsValue({ merchantId: merchantId });
+    if (isMerchant && merchantId) {
+      setDrawerForm((f) => ({ ...f, merchantId: String(merchantId) }));
     }
-  
     const saved = localStorage.getItem('permissions');
     if (saved) setPermissions(JSON.parse(saved));
-  
+  }, [isMerchant, merchantId]);
+
+  useEffect(() => {
     const fetchData = async () => {
+      setLoading(true);
       try {
         const userData = localStorage.getItem('user');
-        const user = userData ? JSON.parse(userData) : null;
-  
-        // Fetch merchants only once
+        const u = userData ? JSON.parse(userData) : null;
+
         if (merchants.length === 0) {
-          const merchantRes = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/user/merchant`);
+          const merchantRes = await fetch(`${API}/api/user/merchant`);
           const merchantsResult = await merchantRes.json();
           if (merchantsResult.success) {
             setMerchants(merchantsResult.data);
           }
         }
-  
+
         const { current, pageSize } = pagination;
-        let url = `${process.env.NEXT_PUBLIC_API_URL}/api/order?page=${current}&limit=${pageSize}`;
-  
-        if (user && user.role === 2) {
-          url += `&merchant_id=${user.id}`;
+        let url = `${API}/api/order?page=${current}&limit=${pageSize}`;
+
+        if (u && u.role === 2) {
+          url += `&merchant_id=${u.id}`;
         }
-  
         if (phoneFilter) {
           url += `&phone=${phoneFilter}`;
         }
-  
         if (selectedStatuses.length > 0) {
           url += `&status_ids=${selectedStatuses.join(',')}`;
         }
-  
         if (dateRange[0] && dateRange[1]) {
           url += `&start_date=${dateRange[0].format('YYYY-MM-DD')}`;
           url += `&end_date=${dateRange[1].format('YYYY-MM-DD')}`;
         }
-  
+
         const orderRes = await fetch(url);
         const ordersResult = await orderRes.json();
-  
+
         if (ordersResult.success) {
           setOrderData(ordersResult.data);
           setPagination((prev) => ({
@@ -128,408 +171,423 @@ export default function DeliveryPage() {
         }
       } catch (error) {
         console.error('Error fetching data:', error);
+      } finally {
+        setLoading(false);
       }
     };
-  
-    fetchData();
+
+    void fetchData();
   }, [
     pagination.current,
     pagination.pageSize,
-    form,
-    isMerchant,
-    merchantId,
     phoneFilter,
     selectedStatuses,
-    dateRange,
+    dateStart,
+    dateEnd,
+    merchants.length,
   ]);
-  
+
   const hasPermission = (perm: string) => permissions.includes(perm);
-  const columns: ColumnsType<Order> = [
-    {
-      title: 'Үүссэн огноо',
-      dataIndex: 'createdAt',
-      render: (text: string) => {
-        return dayjs(text).format('YYYY-MM-DD hh:mm A'); // Format the date here
-      },
-    },
-    { 
-      title: 'Мерчанд нэр', 
-      dataIndex: ['merchant', 'username'], 
-      render: (_, record) => record.merchant?.username || '-' 
-    },
-    { title: 'Утас', dataIndex: 'phone' },
-    { title: 'Хаяг', dataIndex: 'address' },
-    
-    // Updated Status Column with Tag
-    {
-      title: 'Төлөв',
-      dataIndex: 'status',
-      render: (status: number) => {
-        const found = statusList.find(s => s.id === status);
-        return (
-          <Tag color={found?.color || 'gray'}>
-            {found?.label || 'Unknown'}
-          </Tag>
-        );
-      },
-    },  
-    { title: 'Тайлбар', dataIndex: 'comment' },
-    { 
-      title: 'Жолооч нэр', 
-      dataIndex: ['driver', 'username'], 
-      render: (_, record) => record.driver?.username || '-' 
-    },  {
-      title: 'Үйлдэл',
-      key: 'actions',
-      render: (_: any, record: Order) => (
-        <Space>
-          <Button
-            type="link"
-            icon={<EditOutlined />}
-            onClick={() => alert(`Edit ${record.merchant?.username}`)}
-          >
-            Edit
-          </Button>
-          <Button
-            type="link"
-            danger
-            icon={<DeleteOutlined />}
-            onClick={() => alert(`Delete ${record.merchant?.username}`)}
-          >
-            Delete
-          </Button>
-        </Space>
-      ),
-    },
-  ];
-  
-  const rowSelection = {
-    selectedRowKeys,
-    onChange: (selectedKeys: React.Key[]) => {
-      setSelectedRowKeys(selectedKeys);
-    },
-  };
 
-
-  // Handle form submission (for example, you could save data here)
-  const handleOk = async () => {
-    try {
-      const values = await form.validateFields();
-  
-      // Construct the request payload
-      const payload = {
-        merchant_id: values.merchantId,
-        phone: values.phone,
-        address: values.address,
-        status: 1, // Default status as per your backend
-        comment: values.comment,
-      };
-  
-      // Send the POST request
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/order`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(payload),
-      });
-  
-      const result = await response.json();
-  
-      if (result.success) {
-        // Optionally refresh the delivery list
-        const refreshed = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/order`);
-        const refreshedResult = await refreshed.json();
-        if (refreshedResult.success) {
-            setOrderData(refreshedResult.data);
-        }
-  
-        // Reset form and close drawer
-        form.resetFields();
-        setIsDrawerVisible(false);
-      } else {
-        console.error('Failed to create delivery:', result.message);
-      }
-    } catch (err) {
-      console.error('Validation or request error:', err);
-    }
-  };
-
-
-  const handleCloseDrawer = () => {
-    setIsDrawerVisible(false);
-  };
   const filteredData = useMemo(() => {
     return orderData.filter((item) => {
       const matchesMerchant = item.merchant?.username
         ?.toLowerCase()
         .includes(merchantFilter.toLowerCase());
-  
+
       const itemDate = dayjs(item.createdAt);
-  
       const matchesDate =
         !dateRange[0] ||
         !dateRange[1] ||
-        (
-          itemDate.isSameOrAfter(dateRange[0]?.startOf('day')) &&
-          itemDate.isSameOrBefore(dateRange[1]?.endOf('day'))
-        );
-  
+        (itemDate.isSameOrAfter(dateRange[0]?.startOf('day')) &&
+          itemDate.isSameOrBefore(dateRange[1]?.endOf('day')));
+
       return matchesMerchant && matchesDate;
     });
   }, [orderData, merchantFilter, dateRange]);
-  
 
-  const handleAllocateToDriver = async () => {
-    if (selectedRowKeys.length === 0) {
-      alert('Please select at least one delivery.');
-      return;
-    }
+  const pageIds = filteredData.map((o) => o.id);
+  const allPageSelected = pageIds.length > 0 && pageIds.every((id) => selectedRowKeys.includes(id));
+  const somePageSelected = pageIds.some((id) => selectedRowKeys.includes(id));
 
-    // Fetch drivers only when this function is called
-    try {
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/user/drivers`);
-      const result = await response.json();
-      
-      if (result.success) {
-        setDrivers(result.data); // Set the list of drivers
-        setIsModalVisible(true); // Open the modal
-      } else {
-        alert('Failed to load drivers.');
-      }
-    } catch (error) {
-      console.error('Error fetching drivers:', error);
-      alert('Error fetching drivers.');
+  const toggleAllPage = (checked: boolean) => {
+    if (checked) {
+      setSelectedRowKeys((prev) => [...new Set([...prev, ...pageIds])]);
+    } else {
+      setSelectedRowKeys((prev) => prev.filter((id) => !pageIds.includes(id)));
     }
   };
 
-  const handleDriverSelection = (value: number) => {
-    setSelectedDriverId(value); // Set the selected driver ID
+  const toggleRow = (id: number, checked: boolean) => {
+    setSelectedRowKeys((prev) =>
+      checked ? [...prev, id] : prev.filter((k) => k !== id),
+    );
+  };
+
+  const handleOk = async () => {
+    const mid = isMerchant ? merchantId : Number(drawerForm.merchantId);
+    if (!mid || !drawerForm.phone.trim() || !drawerForm.address.trim()) {
+      toast.error('Бүх шаардлагатай талбарыг бөглөнө үү');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const payload = {
+        merchant_id: mid,
+        phone: drawerForm.phone,
+        address: drawerForm.address,
+        status: 1,
+        comment: drawerForm.comment,
+      };
+
+      const response = await fetch(`${API}/api/order`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+
+      const result = await response.json();
+
+      if (result.success) {
+        const refreshed = await fetch(`${API}/api/order`);
+        const refreshedResult = await refreshed.json();
+        if (refreshedResult.success) {
+          setOrderData(refreshedResult.data);
+        }
+        setDrawerForm({
+          merchantId: isMerchant ? String(merchantId) : '',
+          phone: '',
+          address: '',
+          comment: '',
+        });
+        setIsDrawerVisible(false);
+        toast.success('Захиалга үүслээ');
+      } else {
+        toast.error(result.message || 'Failed to create delivery');
+      }
+    } catch (err) {
+      console.error('Validation or request error:', err);
+      toast.error('Алдаа гарлаа');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleAllocateToDriver = async () => {
+    if (selectedRowKeys.length === 0) {
+      toast.warning('Please select at least one delivery.');
+      return;
+    }
+
+    try {
+      const response = await fetch(`${API}/api/user/drivers`);
+      const result = await response.json();
+
+      if (result.success) {
+        setDrivers(result.data);
+        setIsModalVisible(true);
+      } else {
+        toast.error('Failed to load drivers.');
+      }
+    } catch (error) {
+      console.error('Error fetching drivers:', error);
+      toast.error('Error fetching drivers.');
+    }
   };
 
   const handleSaveAllocation = async () => {
     if (!selectedDriverId) {
-      alert('Please select a driver!');
+      toast.warning('Please select a driver!');
       return;
     }
-  
-    // Send the selected driver ID and the selected delivery IDs to the backend
+
     try {
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/order/allocate`, {
+      const response = await fetch(`${API}/api/order/allocate`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          driver_id: selectedDriverId,
-          delivery_ids: selectedRowKeys, // Pass the selected delivery IDs
+          driver_id: Number(selectedDriverId),
+          delivery_ids: selectedRowKeys,
         }),
       });
-  
+
       const result = await response.json();
-  
+
       if (result.success) {
-        // Close the modal and reset the state
         setIsModalVisible(false);
         setSelectedDriverId(null);
-        alert('Deliveries allocated to the driver successfully.');
-  
-        // Fetch updated delivery data here to refresh the table
-        const updatedDeliveriesResponse = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/order`);
+        toast.success('Deliveries allocated to the driver successfully.');
+
+        const updatedDeliveriesResponse = await fetch(`${API}/api/order`);
         const updatedDeliveries = await updatedDeliveriesResponse.json();
-  
+
         if (updatedDeliveries.success) {
-          // Update the state with the new deliveries data
           setOrderData(updatedDeliveries.data);
-        } else {
-          alert('Failed to fetch updated deliveries data.');
         }
+        setSelectedRowKeys([]);
       } else {
-        alert('Failed to allocate deliveries.');
+        toast.error('Failed to allocate deliveries.');
       }
     } catch (error) {
       console.error('Error allocating deliveries:', error);
     }
   };
-  
-  return (
-    <div style={{ paddingBottom: '100px' }}> {/* Adding padding to prevent overlap with fixed button */}
-      <h1 style={{ marginBottom: 24 }}>Татан авалт</h1>
 
-      <Space style={{ marginBottom: 16 }} wrap>
-  <Input
-    placeholder="Filter by Phone"
-    value={phoneFilter}
-    onChange={(e) => setPhoneFilter(e.target.value)}
-    allowClear
-  />
-  <RangePicker
-    value={dateRange}
-    onChange={(range) => {
-      setDateRange(range ?? [null, null]);
-    }}
-  />
- {statusList.map((status) => (
-  <Tag
-    key={status.id}
-    color={status.color}
-    onClick={() => toggleStatus(status.id)}
-    style={{
-      cursor: 'pointer',
-      userSelect: 'none',
-      border: selectedStatuses.includes(status.id)
-        ? '2px solid #52c41a'
-        : '2px solid transparent',
-      borderRadius: 4,
-    }}
-  >
-    {status.label}
-  </Tag>
-))}
-
-  {hasPermission('order:create_order') && (
-    <Button
-      type="primary"
-      style={{ marginLeft: 'auto' }}
-      onClick={() => setIsDrawerVisible(true)}
-    >
-      + Захиалга үүсгэх
-    </Button>
-  )}
-</Space>
-
-      <Table
-  rowSelection={rowSelection}
-  columns={columns}
-  dataSource={orderData}
-  rowKey="id"
-  pagination={{
-    position: ['bottomRight'], // 👈 This moves pagination to top-right
-    current: pagination.current,
-    pageSize: pagination.pageSize,
-    total: pagination.total,
-    showSizeChanger: true,
-    onChange: (page, pageSize) => {
-      setPagination((prev) => ({
-        ...prev,
-        current: page,
-        pageSize: pageSize,
-      }));
+  const filterFields: FilterField[] = [
+    {
+      key: 'phone',
+      type: 'text',
+      label: 'Утас',
+      placeholder: 'Filter by Phone',
     },
-  }}
-/>
+  ];
 
- <Drawer
-        title="Захиалга үүсгэх"
-        placement="right"
-        visible={isDrawerVisible}
-        onClose={handleCloseDrawer}
-        width="400px"  // Adjust the width as needed
-        height="100%"  // Full height
-        bodyStyle={{ padding: '20px' }}
+  const filterValues = { phone: phoneFilter };
+
+  const totalPages = Math.max(1, Math.ceil(pagination.total / pagination.pageSize));
+
+  return (
+    <div className="pb-24 text-foreground">
+      <h1 className="mb-4 text-lg font-semibold">Татан авалт</h1>
+
+      <MFilters
+        dense
+        fields={filterFields}
+        values={filterValues}
+        onChange={(key, value) => {
+          if (key === 'phone') {
+            setPhoneFilter(String(value ?? ''));
+            setPagination((p) => ({ ...p, current: 1 }));
+          }
+        }}
+        onSearch={() => setPagination((p) => ({ ...p, current: 1 }))}
+        onClear={() => {
+          setPhoneFilter('');
+          setDateStart('');
+          setDateEnd('');
+          setSelectedStatuses([]);
+          setPagination((p) => ({ ...p, current: 1 }));
+        }}
+        hasActiveFilters={
+          !!phoneFilter || !!dateStart || !!dateEnd || selectedStatuses.length > 0
+        }
       >
-        <Form form={form} layout="vertical">
-        <Form.Item
-  label="Дэлгүүрийн нэр"
-  name="merchantId"
-  rules={[{ required: true, message: 'Please select a merchant!' }]}
->
-  {isMerchant ? (
-    <>
-      <div style={{
-        padding: '4px 11px',
-        border: '1px solid #d9d9d9',
-        borderRadius: 2,
-        backgroundColor: '#f5f5f5',
-        color: 'rgba(0, 0, 0, 0.85)',
-        minHeight: 32,
-      }}>
-        {username}
-      </div>
-      {/* Hidden input to submit merchantId */}
-      <Input type="hidden" value={merchantId} />
-    </>
-  ) : (
-    <Select placeholder="Select a merchant">
-      {merchants.map((merchant) => (
-        <Select.Option key={merchant.id} value={merchant.id}>
-          {merchant.username}
-        </Select.Option>
-      ))}
-    </Select>
-  )}
-</Form.Item>
-          <Form.Item
-            label="Утас"
-            name="phone"
-            rules={[{ required: true, message: 'Please input the phone number!' }]}
+        <MDatepicker
+          value={dateStart || undefined}
+          onChange={setDateStart}
+          placeholder="Эхлэх"
+          className="w-[130px]"
+        />
+        <MDatepicker
+          value={dateEnd || undefined}
+          onChange={setDateEnd}
+          placeholder="Дуусах"
+          className="w-[130px]"
+        />
+        {statusList.map((status) => (
+          <button
+            key={status.id}
+            type="button"
+            onClick={() => toggleStatus(status.id)}
+            className="shrink-0 rounded-full focus-visible:ring-2 focus-visible:ring-neon/40"
           >
-            <Input placeholder="Enter phone number" />
-          </Form.Item>
-
-          <Form.Item
-            label="Хаяг"
-            name="address"
-            rules={[{ required: true, message: 'Please input the address!' }]}
-          >
-            <Input placeholder="Enter address" />
-          </Form.Item>
-          
-          <Form.Item
-            label="Тайлбар"
-            name="comment"
-            rules={[{ required: true, message: 'Please input the comment!' }]}
-          >
-            <Input placeholder="Enter comment" />
-          </Form.Item>
-
-          <Form.Item>
-            <Button type="primary" onClick={handleOk} block>
-              Үүсгэх
-            </Button>
-          </Form.Item>
-        </Form>
-      </Drawer>
-      {/* Fixed Bottom Section */}
-      {hasPermission('order:allocate_order') && (
-
-      <div style={{ position: 'fixed', bottom: 0, left: 0, width: '100%', background: '#fff', padding: '16px 24px', borderTop: '1px solid #ddd', zIndex: 999 }}>
-        <Space style={{ marginRight: 16 }}>
-          <div>
-            {selectedRowKeys.length} item(s) selected
-          </div>
+            <Badge
+              style={{ backgroundColor: STATUS_COLORS[status.color] || status.color }}
+              className={cn(
+                'inline-flex cursor-pointer select-none items-center rounded-full border px-2.5 py-0.5 text-xs text-white',
+                selectedStatuses.includes(status.id)
+                  ? 'border-neon ring-1 ring-neon/50'
+                  : 'border-transparent',
+              )}
+            >
+              {status.label}
+            </Badge>
+          </button>
+        ))}
+        {hasPermission('order:create_order') && (
           <Button
-            type="primary"
-            onClick={handleAllocateToDriver}
-            disabled={selectedRowKeys.length === 0}
+            type="button"
+            size="sm"
+            className="ml-auto bg-neon/85 text-white hover:bg-neon"
+            onClick={() => setIsDrawerVisible(true)}
           >
-            Allocate to Driver
+            + Захиалга үүсгэх
           </Button>
-        </Space>
-        
+        )}
+      </MFilters>
+
+      <div className={cn('mt-3 overflow-auto', tableCardClass, 'rounded-b-none border-b-0')}>
+        {loading ? (
+          <div className="flex justify-center py-16">
+            <Loader2 className="h-8 w-8 animate-spin text-neon" />
+          </div>
+        ) : (
+          <MTable>
+            <MTableHeader>
+              <MTableRow>
+                <MTableHead className="w-[40px] text-center">
+                  <MCheckbox
+                    checked={allPageSelected ? true : somePageSelected ? 'indeterminate' : false}
+                    onCheckedChange={(v) => toggleAllPage(v)}
+                  />
+                </MTableHead>
+                <MTableHead>Үүссэн огноо</MTableHead>
+                <MTableHead>Мерчанд нэр</MTableHead>
+                <MTableHead>Утас</MTableHead>
+                <MTableHead>Хаяг</MTableHead>
+                <MTableHead>Төлөв</MTableHead>
+                <MTableHead>Тайлбар</MTableHead>
+                <MTableHead>Жолооч нэр</MTableHead>
+              </MTableRow>
+            </MTableHeader>
+            <MTableBody>
+              {filteredData.length === 0 ? (
+                <MTableRow>
+                  <MTableCell colSpan={8} className="h-24 text-center text-muted-foreground">
+                    Мэдээлэл байхгүй
+                  </MTableCell>
+                </MTableRow>
+              ) : (
+                filteredData.map((record) => {
+                  const found = statusList.find((s) => s.id === Number(record.status));
+                  return (
+                    <MTableRow key={record.id}>
+                      <MTableCell className="text-center">
+                        <MCheckbox
+                          checked={selectedRowKeys.includes(record.id)}
+                          onCheckedChange={(c) => toggleRow(record.id, c)}
+                        />
+                      </MTableCell>
+                      <MTableCell>
+                        {dayjs(record.createdAt).format('YYYY-MM-DD hh:mm A')}
+                      </MTableCell>
+                      <MTableCell>{record.merchant?.username || '-'}</MTableCell>
+                      <MTableCell>{record.phone}</MTableCell>
+                      <MTableCell>{record.address}</MTableCell>
+                      <MTableCell>
+                        <Badge
+                          className="border-0 font-normal text-white"
+                          style={{
+                            backgroundColor: found
+                              ? STATUS_COLORS[found.color]
+                              : '#8c8c8c',
+                          }}
+                        >
+                          {found?.label || 'Unknown'}
+                        </Badge>
+                      </MTableCell>
+                      <MTableCell>{record.comment}</MTableCell>
+                      <MTableCell>{record.driver?.username || '-'}</MTableCell>
+                    </MTableRow>
+                  );
+                })
+              )}
+            </MTableBody>
+          </MTable>
+        )}
+        <TableFooter
+          total={pagination.total}
+          page={pagination.current}
+          totalPages={totalPages}
+          pageSize={pagination.pageSize}
+          onPageChange={(page) => setPagination((p) => ({ ...p, current: page }))}
+          onPageSizeChange={(size) =>
+            setPagination((p) => ({ ...p, current: 1, pageSize: size }))
+          }
+        />
       </div>
-      )}
-      <Modal
-        title="Select Driver"
-        visible={isModalVisible}
-        onCancel={() => setIsModalVisible(false)}
-        onOk={handleSaveAllocation}
-        okText="Save"
-        cancelText="Cancel"
+
+      <AdminDrawer
+        open={isDrawerVisible}
+        onClose={() => setIsDrawerVisible(false)}
+        title="Захиалга үүсгэх"
+        onSubmit={handleOk}
+        submitText="Үүсгэх"
+        submitLoading={submitting}
       >
-        <Select
-          style={{ width: '100%' }}
-          placeholder="Select a driver"
-          onChange={handleDriverSelection}
-          value={selectedDriverId}
-        >
-          {drivers.map((driver) => (
-            <Option key={driver.id} value={driver.id}>
-              {driver.username}
-            </Option>
-          ))}
-        </Select>
-      </Modal>
+        <div className="space-y-4">
+          <div className="space-y-2">
+            <Label>Дэлгүүрийн нэр</Label>
+            {isMerchant ? (
+              <div className="min-h-8 rounded-md border border-border bg-muted px-3 py-1 text-foreground">
+                {username}
+              </div>
+            ) : (
+              <MSelect
+                value={drawerForm.merchantId || null}
+                onValueChange={(v) => setDrawerForm((f) => ({ ...f, merchantId: v ?? '' }))}
+                placeholder="Select a merchant"
+                options={merchants.map((m) => ({ value: String(m.id), label: m.username }))}
+              />
+            )}
+          </div>
+          <div className="space-y-2">
+            <Label>Утас</Label>
+            <MInput
+              value={drawerForm.phone}
+              onChange={(e) => setDrawerForm((f) => ({ ...f, phone: e.target.value }))}
+              placeholder="Enter phone number"
+            />
+          </div>
+          <div className="space-y-2">
+            <Label>Хаяг</Label>
+            <MInput
+              value={drawerForm.address}
+              onChange={(e) => setDrawerForm((f) => ({ ...f, address: e.target.value }))}
+              placeholder="Enter address"
+            />
+          </div>
+          <div className="space-y-2">
+            <Label>Тайлбар</Label>
+            <MInput
+              value={drawerForm.comment}
+              onChange={(e) => setDrawerForm((f) => ({ ...f, comment: e.target.value }))}
+              placeholder="Enter comment"
+            />
+          </div>
+        </div>
+      </AdminDrawer>
+
+      {hasPermission('order:allocate_order') && (
+        <div className="fixed bottom-0 left-0 right-0 z-50 border-t border-border bg-card/95 px-6 py-4 text-foreground shadow-lg backdrop-blur">
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="text-sm text-muted-foreground">
+              <span className="font-medium text-foreground">{selectedRowKeys.length}</span> сонгогдсон
+            </div>
+            <Button
+              type="button"
+              disabled={selectedRowKeys.length === 0}
+              className="bg-neon/85 text-white hover:bg-neon"
+              onClick={() => void handleAllocateToDriver()}
+            >
+              Allocate to Driver
+            </Button>
+          </div>
+        </div>
+      )}
+
+      <Dialog open={isModalVisible} onOpenChange={setIsModalVisible}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Select Driver</DialogTitle>
+          </DialogHeader>
+          <MSelect
+            value={selectedDriverId}
+            onValueChange={setSelectedDriverId}
+            placeholder="Select a driver"
+            options={drivers.map((d) => ({ value: String(d.id), label: d.username }))}
+          />
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setIsModalVisible(false)}>
+              Cancel
+            </Button>
+            <Button type="button" onClick={() => void handleSaveAllocation()}>
+              Save
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

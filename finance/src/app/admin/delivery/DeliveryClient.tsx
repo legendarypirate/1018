@@ -1,18 +1,65 @@
 'use client';
 
-import React, { useState, useMemo, useRef, useEffect, Suspense } from 'react';
-import { Table, Button, Space, Input, DatePicker, Drawer, Form, Select, Tag, Modal, Checkbox, message, InputNumber, List, Row, Col, Tooltip, Image, App } from 'antd';
-import type { ColumnsType } from 'antd/es/table';
-import { EditOutlined, DeleteOutlined, PlusOutlined, HistoryOutlined, PictureOutlined } from '@ant-design/icons';
-import dayjs, { Dayjs } from 'dayjs';
+import React, { useState, useMemo, useRef, useEffect } from 'react';
+import { toast } from 'sonner';
+import dayjs from 'dayjs';
+import { Plus, Trash2 } from 'lucide-react';
+import { cn } from '@/lib/utils';
+import { Button } from '@/components/ui/button';
+import { AdminInput } from '@/components/admin';
+import { Label } from '@/components/ui/label';
+import { Badge } from '@/components/ui/badge';
+import {
+  tableCardClass,
+  CreateButton,
+  EditButton,
+  ExportButton,
+  HistoryButton,
+  ImportButton,
+  MCheckbox,
+  MInput,
+  MSelect,
+  MFilters,
+  type FilterField,
+  MTable,
+  TableFooter,
+  Tabs,
+  MTableBody,
+  MTableCell,
+  MTableHead,
+  MTableHeader,
+  MTableRow,
+  ViewButton,
+} from '@/components/custom';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
+import { AdminDrawer } from '@/components/admin';
 import isSameOrAfter from 'dayjs/plugin/isSameOrAfter';
 import isSameOrBefore from 'dayjs/plugin/isSameOrBefore';
 import * as XLSX from 'xlsx';
-const { Option } = Select;
-import { CheckboxChangeEvent } from 'antd/es/checkbox'; // энэ import маш чухал
 import { useSearchParams } from 'next/navigation';
-
-const { RangePicker } = DatePicker;
+import { sheetRowsToImportDeliveries, type ExcelImportDelivery } from './excelImportUtils';
+import { readXlsxFirstSheetAoa } from './excelRead';
 dayjs.extend(isSameOrAfter);
 dayjs.extend(isSameOrBefore);
 
@@ -46,8 +93,28 @@ interface DeliveryHistory {
     color: string;
   };
 }
+interface DeliveryTableRow {
+  key: string;
+  delivery: Delivery;
+  item?: Item;
+  itemIndex: number;
+  itemCount: number;
+}
+
+function mergedRowSpan(record: DeliveryTableRow) {
+  return record.itemIndex === 0 ? record.itemCount : 0;
+}
+
+function productItemsToSummary(items: ProductItem[]) {
+  return {
+    goods: items.map((i) => i.productName).join(', '),
+    number: String(items.reduce((sum, i) => sum + i.quantity, 0)),
+  };
+}
+
 interface Delivery {
   id: number;
+  merchant_id?: number;
   phone: string;
   address: string;
   status: number | string; // This is still the numeric or string status
@@ -62,6 +129,7 @@ interface Delivery {
     username: string;
   };
   createdAt: string;
+  delivered_at?: string | null;
   merchant: {
     username: string;
   };
@@ -74,12 +142,6 @@ interface Delivery {
   is_rural: boolean;
   dist_id?: number | null;
 }
-
-const products = [
-  { id: 'p1', name: 'Бараа 1', price: 1000 },
-  { id: 'p2', name: 'Бараа 2', price: 1500 },
-  { id: 'p3', name: 'Бараа 3', price: 2000 },
-];
 
 const DISTRICT_NAMES: Record<number, string> = {
   1: 'Баянзүрх',
@@ -101,6 +163,12 @@ function districtAddress(record: Delivery): string {
   const name = districtLabel(record);
   const address = String(record.address || '').trim();
   return address ? `${name} · ${address}` : name;
+}
+
+function defaultMerchantId(merchants: { id: number; username: string }[]): number | '' {
+  if (!merchants.length) return '';
+  const shop = merchants.find((m) => m.username === '1018');
+  return shop?.id ?? merchants[0].id;
 }
 
 const EXCEL_HEADER_ALIASES: Record<string, string> = {
@@ -167,22 +235,44 @@ interface ProductItem {
   price: number; // нэмэгдсэн
 }
 
+type DeliveryFormFields = {
+  phone: string;
+  address: string;
+  price: string;
+  goods: string;
+  number: string;
+  comment: string;
+  dist_id: string;
+  merchantId: string;
+};
+
+const emptyDeliveryForm = (): DeliveryFormFields => ({
+  phone: '',
+  address: '',
+  price: '',
+  goods: '',
+  number: '',
+  comment: '',
+  dist_id: '',
+  merchantId: '',
+});
 
 export default function DeliveryPage() {
-  const { modal, message: msg } = App.useApp();
-  const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
-  const [dateRange, setDateRange] = useState<[Dayjs | null, Dayjs | null]>([null, null]);
+  const [selectedRowKeys, setSelectedRowKeys] = useState<number[]>([]);
+  const [dateRange, setDateRange] = useState<[string, string]>(['', '']);
   const [isModalVisible, setIsModalVisible] = useState(false);
-  const [form] = Form.useForm();
+  const [createFields, setCreateFields] = useState<DeliveryFormFields>(emptyDeliveryForm);
+  const [editFields, setEditFields] = useState<DeliveryFormFields>(emptyDeliveryForm);
+  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [isDrawerVisible, setIsDrawerVisible] = useState(false);
   const [merchants, setMerchants] = useState<{ id: number; username: string }[]>([]);
   const [deliveryData, setDeliveryData] = useState<Delivery[]>([]);
   const [drivers, setDrivers] = useState<{ id: number; username: string }[]>([]);
   const [selectedDriverId, setSelectedDriverId] = useState<number | null>(null);
   const [pagination, setPagination] = useState({ current: 1, pageSize: 10, total: 0 });
-  const [pullFromWarehouse, setPullFromWarehouse] = useState(false);
+  const [pullFromWarehouse, setPullFromWarehouse] = useState(true);
   const [productList, setProductList] = useState<ProductItem[]>([]);
-  const [selectedProduct, setSelectedProduct] = useState(null);
+  const [selectedProduct, setSelectedProduct] = useState<string | null>(null);
   const [quantity, setQuantity] = useState(1);
   const [productPrice, setProductPrice] = React.useState<number>(0);
   const [refreshKey, setRefreshKey] = useState(0);
@@ -204,6 +294,10 @@ const [historyLoading, setHistoryLoading] = useState(false);
   const username = typeof window !== 'undefined' ? localStorage.getItem('username') : null;
 
   const [expandedItems, setExpandedItems] = React.useState<Record<number, Item[] | null>>({});
+  const [expandedRowKeys, setExpandedRowKeys] = useState<React.Key[]>([]);
+  const [importErrorModalOpen, setImportErrorModalOpen] = useState(false);
+  const [importErrorList, setImportErrorList] = useState<string[]>([]);
+  const [importMissingGoodNames, setImportMissingGoodNames] = useState<string[]>([]);
   const [loadingRows, setLoadingRows] = React.useState<number[]>([]);
 
   const [isPaid, setIsPaid] = useState(false);
@@ -214,7 +308,11 @@ const [historyLoading, setHistoryLoading] = useState(false);
   const [isDistrictModal, setIsDistrictModal] = useState(false);
   const [selectDistrictId, setSelectDistrictId] = useState<number | null>(null);
   const [selectedDelivery, setSelectedDelivery] = useState<Delivery | null>(null);
-  const [isEditModal, setIsEditModal] = useState(false);
+  const [isEditDrawerOpen, setIsEditDrawerOpen] = useState(false);
+  const [editProductList, setEditProductList] = useState<ProductItem[]>([]);
+  const [editProducts, setEditProducts] = useState<{ id: string; name: string }[]>([]);
+  const [editSelectedProduct, setEditSelectedProduct] = useState<string | null>(null);
+  const [editQuantity, setEditQuantity] = useState(1);
 
 // Add image modal state
   const [isImageModalVisible, setIsImageModalVisible] = useState(false);
@@ -235,19 +333,82 @@ const [districts, setDistricts] = useState([
 const [selectedDistrict, setSelectedDistrict] = useState<number | null>(null);
 const [districtFilter, setDistrictFilter] = useState<number | null>(null);
 
-  const handleEditClick = (record: Delivery) => {
-  setSelectedDelivery(record);
-  form.setFieldsValue({
-    phone: record.phone,
-    address: record.address,
-    price: record.price,
-    goods: record.goods,        // Add this
-    number: record.number,      // Add this
-    comment: record.comment,    // Add this
-    dist_id: record.dist_id ?? (record.is_rural ? 7 : undefined),
-  });
-  setIsEditModal(true);
-};
+  const loadEditWarehouseProducts = async (merchantId: number) => {
+    try {
+      const res = await fetch(
+        `${process.env.NEXT_PUBLIC_API_URL}/api/good?merchant_id=${merchantId}`,
+      );
+      const json = await res.json();
+      if (json.success) {
+        setEditProducts(
+          json.data.map((item: { id: number; name: string }) => ({
+            id: item.id.toString(),
+            name: item.name,
+          })),
+        );
+      } else {
+        setEditProducts([]);
+      }
+    } catch {
+      setEditProducts([]);
+    }
+  };
+
+  const handleEditClick = async (record: Delivery) => {
+    setSelectedDelivery(record);
+    setEditFields({
+      phone: record.phone,
+      address: record.address,
+      price: String(record.price),
+      goods: record.goods,
+      number: record.number,
+      comment: record.comment || '',
+      dist_id: String(record.dist_id ?? (record.is_rural ? 7 : '')),
+      merchantId: record.merchant_id ? String(record.merchant_id) : '',
+    });
+
+    let lineItems: ProductItem[] = [];
+    if (record.items && record.items.length > 0) {
+      lineItems = record.items.map((it) => ({
+        productId: String(it.good_id),
+        productName: it.good?.name ?? `#${it.good_id}`,
+        quantity: it.quantity,
+        price: 0,
+      }));
+    } else {
+      try {
+        const res = await fetch(
+          `${process.env.NEXT_PUBLIC_API_URL}/api/delivery/${record.id}/items`,
+        );
+        const json = await res.json();
+        if (json.success && Array.isArray(json.data)) {
+          lineItems = json.data.map((it: Item) => ({
+            productId: String(it.good_id),
+            productName: it.good?.name ?? `#${it.good_id}`,
+            quantity: it.quantity,
+            price: 0,
+          }));
+        }
+      } catch {
+        /* items fetch is best-effort */
+      }
+    }
+    setEditProductList(lineItems);
+    setEditSelectedProduct(null);
+    setEditQuantity(1);
+
+    const merchantIdForGoods =
+      record.merchant_id ??
+      merchants.find((m) => m.username === record.merchant?.username)?.id ??
+      defaultMerchantId(merchants);
+    if (merchantIdForGoods) {
+      void loadEditWarehouseProducts(Number(merchantIdForGoods));
+    } else {
+      setEditProducts([]);
+    }
+
+    setIsEditDrawerOpen(true);
+  };
 
  const handleViewImage = (imageUrl: string) => {
     setSelectedImageUrl(imageUrl);
@@ -260,167 +421,100 @@ const [districtFilter, setDistrictFilter] = useState<number | null>(null);
   };
 
 
-const handleEdit = async () => {
-  try {
-    const values = await form.validateFields();
-
-    const updateData = {
-      phone: values.phone,
-      address: values.address,
-      price: values.price,
-      goods: values.goods,        // Add this
-      number: values.number,      // Add this
-      comment: values.comment,    // Add this
-      dist_id: values.dist_id,
-      is_rural: values.dist_id === 7,
-    };
-
-
-    const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/delivery/${selectedDelivery?.id}`, {
-      method: 'PUT',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(updateData),
-    });
-
-    const result = await response.json();
-
-    if (response.ok && result.success) {
-      console.log('Updated successfully:', result.data);
-      setIsEditModal(false);
-      
-      // Refresh the data
-      setRefreshKey(prev => prev + 1);
-      message.success('Delivery updated successfully');
-    } else {
-      console.error('Failed to update delivery:', result.message);
-      message.error('Failed to update delivery: ' + result.message);
+  const handleEditAddProduct = () => {
+    if (!editSelectedProduct || editQuantity < 1) {
+      toast.warning('Бараа болон тоо оруулна уу');
+      return;
     }
+    const productObj = editProducts.find((p) => p.id === editSelectedProduct);
+    if (!productObj) {
+      toast.error('Сонгосон бараа олдсонгүй!');
+      return;
+    }
+    setEditProductList((prev) => [
+      ...prev,
+      {
+        productId: productObj.id,
+        productName: productObj.name,
+        quantity: editQuantity,
+        price: 0,
+      },
+    ]);
+    setEditSelectedProduct(null);
+    setEditQuantity(1);
+  };
 
-  } catch (err) {
-    console.error('Validation or request failed:', err);
-    message.error('Please check the form and try again');
-  }
-};
+  const handleEditDeleteProduct = (index: number) => {
+    setEditProductList((prev) => prev.filter((_, i) => i !== index));
+  };
 
-const handleCancel = () => {
-  setIsEditModal(false);
-  form.resetFields();
-};
-  
-const baseColumns: ColumnsType<Delivery> = [
-  {
-    title: 'Үүссэн огноо',
-    dataIndex: 'createdAt',
-    render: (text: string) => {
-      return dayjs(text).format('YYYY-MM-DD hh:mm A');
-    },
-  },
-  {
-    title: 'Хүргэсэн огноо',
-    dataIndex: 'delivered_at',
-    render: (text: string) => {
-      return text ? dayjs(text).format('YYYY-MM-DD hh:mm A') : '-';
-    },
-  },
-  { 
-    title: 'Мерчанд нэр', 
-    dataIndex: ['merchant', 'username'], 
-    key: 'merchant',
-    render: (_, record) => record.merchant?.username || '-' 
-  },
-  { 
-    title: 'Утас / Хаяг', 
-    dataIndex: 'phone',
-    key: 'phone_address',
-    render: (phone: string, record: Delivery) => (
-      <div>
-        <div style={{ fontWeight: 500 }}>{phone}</div>
-        <div style={{ fontSize: '12px', color: '#204A35', fontWeight: 600, marginTop: '2px' }}>
-          {districtLabel(record)}
-        </div>
-        <div style={{ fontSize: '12px', color: '#666', marginTop: '2px' }}>
-          {record.address}
-        </div>
-      </div>
-    ),
-  },
-  {
-    title: 'Төлөв',
-    dataIndex: 'status_name',
-    render: (status_name: { status: string, color: string }) => (
-      <Tag color={status_name.color}>
-        {status_name.status}
-      </Tag>
-    ),
-  },
-  { title: 'Үнэ', dataIndex: 'price' },
-  { title: 'Тайлбар', dataIndex: 'comment' },
-  { title: 'Бараа', dataIndex: 'goods' },
-  { title: 'Тоо', dataIndex: 'number' },
+  const handleEdit = async () => {
+    try {
+      if (!editFields.phone.trim()) {
+        toast.error('Утасны дугаар оруулна уу');
+        return;
+      }
+      const distId = Number(editFields.dist_id);
+      if (!distId) {
+        toast.error('Дүүрэг сонгоно уу');
+        return;
+      }
 
-  { 
-    title: 'Ж/тайлбар', 
-    dataIndex: 'driver_comment',
-    key: 'driver_comment',
-    render: (driver_comment: string) => (
-      <Tooltip title={driver_comment || ''}>
-        <span style={{ 
-          fontSize: '12px',
-          color: driver_comment ? '#1890ff' : '#999',
-          fontStyle: driver_comment ? 'normal' : 'italic'
-        }}>
-          {driver_comment || 'Тайлбаргүй'}
-        </span>
-      </Tooltip>
-    ),
-  },
-  { 
-    title: 'Жолооч нэр', 
-    dataIndex: ['driver', 'username'], 
-    key: 'driver',
-    render: (_, record) => record.driver?.username || '-' 
-  },
-  { 
-    title: 'Үйлдэл',
-    key: 'actions',
-    render: (_: any, record: Delivery) => (
-      <Space size="small">
-        {record.image && (
-          <Tooltip title="Зураг">
-            <Button
-              type="text"
-              icon={<PictureOutlined />}
-              onClick={() => handleViewImage(record.image!)}
-              style={{ color: '#52c41a' }}
-            />
-          </Tooltip>
-        )}
-        <Tooltip title="Засах">
-          <Button
-            type="text"
-            icon={<EditOutlined />}
-            onClick={() => handleEditClick(record)}
-          />
-        </Tooltip>
-        <Tooltip title="Түүх">
-          <Button
-            type="text"
-            icon={<HistoryOutlined />}
-            onClick={() => handleViewHistory(record.id)}
-            loading={historyLoading}
-          />
-        </Tooltip>
-      </Space>
-    ),
-  }
-];
+      const summary =
+        editProductList.length > 0 ? productItemsToSummary(editProductList) : null;
 
-const columns: ColumnsType<Delivery> = isMerchant
-    ? baseColumns.filter(col => col.key !== 'merchant' && col.key !== 'driver' && col.key !== 'actions') as ColumnsType<Delivery>
-    : baseColumns;
-  
+      const updateData = {
+        phone: editFields.phone.trim(),
+        address: editFields.address,
+        price: Number(editFields.price),
+        goods: summary?.goods ?? editFields.goods,
+        number: summary?.number ?? editFields.number,
+        comment: editFields.comment,
+        dist_id: distId,
+        is_rural: distId === 7,
+        items: editProductList.map((item) => ({
+          good_id: Number(item.productId),
+          quantity: item.quantity,
+        })),
+      };
+
+      const response = await fetch(
+        `${process.env.NEXT_PUBLIC_API_URL}/api/delivery/${selectedDelivery?.id}`,
+        {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(updateData),
+        },
+      );
+
+      const result = await response.json();
+
+      if (response.ok && result.success) {
+        setIsEditDrawerOpen(false);
+        setEditProductList([]);
+        setRefreshKey((prev) => prev + 1);
+        toast.success('Хүргэлт амжилттай шинэчлэгдлээ');
+      } else {
+        const detail =
+          Array.isArray(result.errors) && result.errors.length
+            ? result.errors.join('; ')
+            : result.message;
+        toast.error(detail || 'Хадгалахад алдаа гарлаа');
+      }
+    } catch (err) {
+      console.error('Validation or request failed:', err);
+      toast.error('Формыг шалгаад дахин оролдоно уу');
+    }
+  };
+
+  const handleCloseEditDrawer = () => {
+    setIsEditDrawerOpen(false);
+    setEditFields(emptyDeliveryForm());
+    setEditProductList([]);
+    setEditSelectedProduct(null);
+    setEditQuantity(1);
+  };
+
   const merchantId = isMerchant ? user.id : null;
   const [statusList, setStatusList] = useState<DeliveryStatus[]>([]);
   const searchParams = useSearchParams();
@@ -436,24 +530,25 @@ const columns: ColumnsType<Delivery> = isMerchant
   const [loading, setLoading] = useState(false);
 
   const [fetched, setFetched] = useState(false); // prevent re-fetch
-  const [merchantFilter, setMerchantFilter] = useState<number | null>(null);
   const [driverFilter, setDriverFilter] = useState<number | null>(null);
 
   const [phoneFilter, setPhoneFilter] = useState('');
-  const handleIsPaidChange = (e: CheckboxChangeEvent) => {
-    const checked = e.target.checked;
+  const [filterDraft, setFilterDraft] = useState({
+    phone: '',
+    driverId: null as string | null,
+    startDate: '',
+    endDate: '',
+    districtId: null as string | null,
+  });
+  const [listTab, setListTab] = useState('list');
+  const handleIsPaidChange = (checked: boolean) => {
     setIsPaid(checked);
     setPriceDisabled(checked);
     if (checked) {
-      form.setFieldsValue({ price: 0 });
+      setCreateFields((prev) => ({ ...prev, price: '0' }));
     }
   };
   
-  const handleDriverFilterChange = (value: number | null) => {
-    setMerchantFilter(value);
-    setPagination((prev) => ({ ...prev, current: 1 }));
-  };
-
   const handleRealDriverFilterChange = (value: number | null) => {
     setDriverFilter(value);
     setPagination((prev) => ({ ...prev, current: 1 }));
@@ -463,24 +558,6 @@ const columns: ColumnsType<Delivery> = isMerchant
     setSelectedStatusId(value); // Set the selected driver ID
   };
   
-  const fetchMerchant = async () => {
-    if (fetched) return; // only fetch once
-    setLoading(true);
-    try {
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/user/merchant`);
-      const result = await response.json();
-      if (result.success) {
-        setDrivers(result.data);
-        setFetched(true);
-      }
-    } catch (error) {
-      console.error('Failed to fetch drivers:', error);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-
   const fetchDriver = async () => {
     if (fetched) return; // only fetch once
     setLoading(true);
@@ -509,11 +586,11 @@ const handleViewHistory = async (deliveryId: number) => {
       setDeliveryHistory(result.data);
       setIsHistoryModal(true);
     } else {
-      message.error('Failed to load delivery history');
+      toast.error('Failed to load delivery history');
     }
   } catch (error) {
     console.error('Error fetching delivery history:', error);
-    message.error('Error loading delivery history');
+    toast.error('Error loading delivery history');
   } finally {
     setHistoryLoading(false);
   }
@@ -612,7 +689,7 @@ const handleViewHistory = async (deliveryId: number) => {
         setSelectDistrictId(null);
         setSelectedRowKeys([]);
         setRefreshKey((prev) => prev + 1);
-        message.success('Дүүрэг амжилттай солигдлоо');
+        toast.success('Дүүрэг амжилттай солигдлоо');
       } else {
         alert(result.message || 'Дүүрэг солиход алдаа гарлаа');
       }
@@ -649,86 +726,103 @@ const handleDistrictFilterChange = (value: number | null) => {
 };
   
 
-  React.useEffect(() => {
-    
-    if (pullFromWarehouse) {
-      if (!selectedMerchantId) {
-        message.warning('Дэлгүүрийг эхлээд сонгоно уу!');
-        setPullFromWarehouse(false); // uncheck checkbox automatically
-        return;
+  const effectiveMerchantId = isMerchant ? user?.id : selectedMerchantId;
+
+  useEffect(() => {
+    if (isMerchant && user?.id) {
+      setSelectedMerchantId(user.id);
+      setCreateFields((prev) => ({ ...prev, merchantId: String(user.id) }));
+      return;
+    }
+    if (merchants.length > 0) return;
+    (async () => {
+      try {
+        const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/user/merchant`);
+        const result = await res.json();
+        if (result.success && Array.isArray(result.data)) {
+          setMerchants(result.data);
+          const id = defaultMerchantId(result.data);
+          if (id) {
+            setSelectedMerchantId(id);
+            setCreateFields((prev) => ({ ...prev, merchantId: String(id) }));
+          }
+        }
+      } catch {
+        /* default merchant load is best-effort on mount */
       }
-      // fetch products
+    })();
+  }, [isMerchant, user?.id, merchants.length]);
+
+  React.useEffect(() => {
+    if (pullFromWarehouse) {
+      if (!effectiveMerchantId) return;
       (async () => {
         try {
-          const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/good?merchant_id=${selectedMerchantId}`);
+          const res = await fetch(
+            `${process.env.NEXT_PUBLIC_API_URL}/api/good?merchant_id=${effectiveMerchantId}`,
+          );
           const json = await res.json();
-  
+
           if (json.success) {
-            const apiProducts = json.data.map((item: any) => ({
+            const apiProducts = json.data.map((item: { id: number; name: string }) => ({
               id: item.id.toString(),
               name: item.name,
             }));
             setProducts(apiProducts);
           } else {
-            message.error('Барааг ачааллахад алдаа гарлаа');
+            toast.error('Барааг ачааллахад алдаа гарлаа');
             setProducts([]);
           }
-        } catch (error) {
-          message.error('Сүлжээний алдаа');
+        } catch {
+          toast.error('Сүлжээний алдаа');
           setProducts([]);
         }
       })();
     } else {
-      // If checkbox unchecked, clear products & product list
       setProducts([]);
       setProductList([]);
     }
-  }, [pullFromWarehouse, merchantId]);
+  }, [pullFromWarehouse, effectiveMerchantId]);
 
   const handleDelete = () => {
     const selectedDeliveries = deliveryData.filter(item => selectedRowKeys.includes(item.id));
     const nonDeletable = selectedDeliveries.filter(item => item.status !== 1);
 
     if (nonDeletable.length > 0) {
-      msg.warning("Устгах боломжгүй хүргэлт байна.");
+      toast.warning("Устгах боломжгүй хүргэлт байна.");
       return;
     }
 
+    setDeleteDialogOpen(true);
+  };
+
+  const confirmBulkDelete = async () => {
     const keysToDelete = [...selectedRowKeys];
-    setTimeout(() => {
-      modal.confirm({
-        title: `Та ${keysToDelete.length} ширхэг хүргэлтийг устгахдаа итгэлтэй байна уу?`,
-        okText: "Тийм",
-        cancelText: "Үгүй",
-        okButtonProps: { danger: true },
-        onOk: async () => {
-          try {
-            const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/delivery/delete-multiple`, {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ ids: keysToDelete }),
-            });
-
-            if (!response.ok) throw new Error("Амжилтгүй боллоо");
-
-            msg.success("Амжилттай устгагдлаа");
-
-            const refreshed = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/delivery`);
-            const refreshedResult = await refreshed.json();
-            if (refreshedResult.success) {
-              setDeliveryData(refreshedResult.data);
-            }
-
-            form.resetFields();
-            setIsDrawerVisible(false);
-            setSelectedRowKeys([]);
-          } catch (error) {
-            const err = error as Error;
-            msg.error("Алдаа гарлаа: " + err.message);
-          }
-        },
+    try {
+      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/delivery/delete-multiple`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ids: keysToDelete }),
       });
-    }, 0);
+
+      if (!response.ok) throw new Error("Амжилтгүй боллоо");
+
+      toast.success("Амжилттай устгагдлаа");
+
+      const refreshed = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/delivery`);
+      const refreshedResult = await refreshed.json();
+      if (refreshedResult.success) {
+        setDeliveryData(refreshedResult.data);
+      }
+
+      setCreateFields(emptyDeliveryForm());
+      setIsDrawerVisible(false);
+      setSelectedRowKeys([]);
+      setDeleteDialogOpen(false);
+    } catch (error) {
+      const err = error as Error;
+      toast.error("Алдаа гарлаа: " + err.message);
+    }
   };
   
   // Merchant Select onChange
@@ -743,7 +837,10 @@ const handleDistrictFilterChange = (value: number | null) => {
   useEffect(() => {
     console.log('isMerchant:', isMerchant);
 
-    form.setFieldsValue({ merchantId: selectedMerchantId });
+    setCreateFields((prev) => ({
+      ...prev,
+      merchantId: selectedMerchantId ? String(selectedMerchantId) : prev.merchantId,
+    }));
 
     const fetchAllData = async () => {
       try {
@@ -759,15 +856,24 @@ const handleDistrictFilterChange = (value: number | null) => {
         const userIsMerchant = parsedUser?.role === 2;
         const merchantId = userIsMerchant ? parsedUser.id : null;
   
-        if (userIsMerchant) {
-          form.setFieldsValue({ merchantId });
+        if (userIsMerchant && merchantId) {
+          setCreateFields((prev) => ({ ...prev, merchantId: String(merchantId) }));
         }
   
         // Fetch merchants only once
         if (merchants.length === 0) {
           const merchantRes = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/user/merchant`);
           const merchantsResult = await merchantRes.json();
-          if (merchantsResult.success) setMerchants(merchantsResult.data);
+          if (merchantsResult.success) {
+            setMerchants(merchantsResult.data);
+            if (!userIsMerchant && merchantsResult.data?.length) {
+              const id = defaultMerchantId(merchantsResult.data);
+              if (id) {
+                setSelectedMerchantId(id);
+                setCreateFields((prev) => ({ ...prev, merchantId: String(id) }));
+              }
+            }
+          }
         }
   
         // Fetch statuses only once
@@ -782,12 +888,6 @@ const handleDistrictFilterChange = (value: number | null) => {
   
         if (userIsMerchant) {
           url += `&merchant_id=${merchantId}`;
-        } else if (merchantFilter) {
-          url += `&merchant=${merchantFilter}`;
-        }
-
-        if (merchantFilter) {
-          url += `&merchant_id=${merchantFilter}`;
         }
 
         if (districtFilter) {
@@ -809,8 +909,8 @@ const handleDistrictFilterChange = (value: number | null) => {
         }
   
         if (dateRange[0] && dateRange[1]) {
-          url += `&start_date=${dateRange[0]?.format('YYYY-MM-DD')}`;
-          url += `&end_date=${dateRange[1]?.format('YYYY-MM-DD')}`;
+          url += `&start_date=${dateRange[0]}`;
+          url += `&end_date=${dateRange[1]}`;
         }
   
         const deliveryRes = await fetch(url);
@@ -818,6 +918,15 @@ const handleDistrictFilterChange = (value: number | null) => {
         if (deliveryResult.success) {
           setDeliveryData(deliveryResult.data);
           setPagination((prev) => ({ ...prev, total: deliveryResult.pagination.total }));
+          const itemMap: Record<number, Item[]> = {};
+          for (const d of deliveryResult.data as Delivery[]) {
+            if (Array.isArray(d.items) && d.items.length > 0) {
+              itemMap[d.id] = d.items;
+            }
+          }
+          if (Object.keys(itemMap).length > 0) {
+            setExpandedItems((prev) => ({ ...prev, ...itemMap }));
+          }
         }
   
       } catch (err) {
@@ -826,14 +935,132 @@ const handleDistrictFilterChange = (value: number | null) => {
     };
   
     fetchAllData();
-  }, [pagination.current, pagination.pageSize, merchantFilter, selectedStatuses, phoneFilter,dateRange,selectedMerchantId, driverFilter, districtFilter,refreshKey,statusIdsParam ]);
+  }, [pagination.current, pagination.pageSize, selectedStatuses, phoneFilter, dateRange, selectedMerchantId, driverFilter, districtFilter, refreshKey, statusIdsParam]);
   
   
-  const rowSelection = {
-    selectedRowKeys,
-    onChange: (selectedKeys: React.Key[]) => {
-      setSelectedRowKeys(selectedKeys);
-    },
+  const deliveryTableRows = useMemo((): DeliveryTableRow[] => {
+    const rows: DeliveryTableRow[] = [];
+    for (const delivery of deliveryData) {
+      const items =
+        delivery.items && delivery.items.length > 0
+          ? delivery.items
+          : expandedItems[delivery.id] || [];
+      if (items.length === 0) {
+        rows.push({
+          key: `${delivery.id}-0`,
+          delivery,
+          itemIndex: 0,
+          itemCount: 1,
+        });
+      } else {
+        items.forEach((item, itemIndex) => {
+          rows.push({
+            key: `${delivery.id}-${itemIndex}`,
+            delivery,
+            item,
+            itemIndex,
+            itemCount: items.length,
+          });
+        });
+      }
+    }
+    return rows;
+  }, [deliveryData, expandedItems]);
+
+  const toggleDeliverySelection = (deliveryId: number, checked: boolean) => {
+    setSelectedRowKeys((prev) =>
+      checked ? Array.from(new Set([...prev, deliveryId])) : prev.filter((id) => id !== deliveryId),
+    );
+  };
+
+  const showStaffColumns = !isMerchant;
+
+  const deliveryFilterFields = useMemo((): FilterField[] => {
+    const fields: FilterField[] = [
+      {
+        key: 'phone',
+        label: 'Утас',
+        type: 'text',
+        placeholder: 'Утас',
+      },
+      { key: 'startDate', label: 'Эхлэх огноо', type: 'ymd-date', placeholder: 'yyyy.mm.dd' },
+      { key: 'endDate', label: 'Дуусах огноо', type: 'ymd-date', placeholder: 'yyyy.mm.dd' },
+    ];
+    if (permissions.includes('delivery:excel_import_delivery')) {
+      fields.splice(1, 0, {
+        key: 'driverId',
+        label: 'Жолооч',
+        type: 'select',
+        options: realdriver.map((d) => ({
+          value: String(d.id),
+          label: d.username || `#${d.id}`,
+        })),
+      });
+      fields.push({
+        key: 'districtId',
+        label: 'Дүүрэг',
+        type: 'select',
+        options: districts.map((d) => ({ value: String(d.id), label: d.name })),
+      });
+    }
+    return fields;
+  }, [districts, realdriver, permissions]);
+
+  const hasActiveListFilters = Boolean(
+    filterDraft.phone ||
+      filterDraft.driverId ||
+      filterDraft.startDate ||
+      filterDraft.endDate ||
+      filterDraft.districtId ||
+      selectedStatuses.length > 0,
+  );
+
+  const applyFilterDraft = () => {
+    setPhoneFilter(filterDraft.phone.trim());
+    setDateRange([filterDraft.startDate, filterDraft.endDate]);
+    setDriverFilter(filterDraft.driverId ? Number(filterDraft.driverId) : null);
+    setDistrictFilter(filterDraft.districtId ? Number(filterDraft.districtId) : null);
+    setPagination((p) => ({ ...p, current: 1 }));
+    setSelectedRowKeys([]);
+  };
+
+  const clearListFilters = () => {
+    const empty = {
+      phone: '',
+      driverId: null,
+      startDate: '',
+      endDate: '',
+      districtId: null,
+    };
+    setFilterDraft(empty);
+    setPhoneFilter('');
+    setDateRange(['', '']);
+    setDriverFilter(null);
+    setDistrictFilter(null);
+    setSelectedStatuses([]);
+    setPagination((p) => ({ ...p, current: 1 }));
+    setSelectedRowKeys([]);
+  };
+
+  const pageDeliveryIds = useMemo(() => {
+    const ids = new Set<number>();
+    for (const row of deliveryTableRows) {
+      if (row.itemIndex === 0) ids.add(row.delivery.id);
+    }
+    return Array.from(ids);
+  }, [deliveryTableRows]);
+
+  const allPageSelected =
+    pageDeliveryIds.length > 0 && pageDeliveryIds.every((id) => selectedRowKeys.includes(id));
+  const somePageSelected =
+    !allPageSelected && pageDeliveryIds.some((id) => selectedRowKeys.includes(id));
+
+  const toggleAllPageDeliveries = (checked: boolean) => {
+    if (checked) {
+      setSelectedRowKeys((prev) => Array.from(new Set([...prev, ...pageDeliveryIds])));
+      return;
+    }
+    setSelectedRowKeys((prev) => prev.filter((id) => !pageDeliveryIds.includes(id)));
   };
 
   const handleDeliveryButton = () => {
@@ -849,7 +1076,7 @@ const handleDistrictFilterChange = (value: number | null) => {
   
   const handleAddProduct = () => {
     if (!selectedProduct || quantity < 1) {
-      message.warning('Бараа болон тоо оруулна уу');
+      toast.warning('Бараа болон тоо оруулна уу');
       return;
     }
   
@@ -872,13 +1099,13 @@ const handleDistrictFilterChange = (value: number | null) => {
         const totalSum = newList.reduce((acc, item) => acc + item.price * item.quantity, 0);
   
         if (totalSum > 0) {
-          form.setFieldsValue({ price: totalSum });
+          setCreateFields((prev) => ({ ...prev, price: String(totalSum) }));
         }
   
         return newList;
       });
     } else {
-      message.error("Сонгосон бараа олдсонгүй!");
+      toast.error("Сонгосон бараа олдсонгүй!");
     }
   
     setSelectedProduct(null);
@@ -890,18 +1117,22 @@ const handleDistrictFilterChange = (value: number | null) => {
   // Handle form submission (for example, you could save data here)
   const handleOk = async () => {
     try {
-      const values = await form.validateFields();
-  
-      // Construct payload including items from warehouse
+      const values = createFields;
+      const distId = Number(values.dist_id);
+      if (!values.phone.trim() || !values.goods.trim() || !values.number.trim() || !values.price || !distId) {
+        toast.error('Формыг шалгана уу.');
+        return;
+      }
+
       const payload = {
-        merchant_id: isMerchant ? user.id : values.merchantId,
+        merchant_id: isMerchant ? user.id : Number(values.merchantId || selectedMerchantId),
         phone: values.phone,
         number: values.number,
         address: values.address,
         status: 1,
-        dist_id: values.dist_id, // Add district ID
+        dist_id: distId,
         is_paid: isPaid,
-        is_rural: values.dist_id === 7 || isRural,
+        is_rural: distId === 7 || isRural,
         price: Number(values.price),
         comment: values.comment,
         goods: values.goods,
@@ -923,20 +1154,20 @@ const handleDistrictFilterChange = (value: number | null) => {
       const result = await response.json();
   
       if (result.success) {
-        message.success('Амжилттай бүртгэгдлээ');
+        toast.success('Амжилттай бүртгэгдлээ');
         setRefreshKey(prev => prev + 1);
-        form.resetFields();
+        setCreateFields(emptyDeliveryForm());
         setProductList([]);
         setSelectedProduct(null);
         setQuantity(1);
         setProductPrice(0);
         setIsDrawerVisible(false);
       } else {
-        message.error('Хадгалахад алдаа гарлаа: ' + result.message);
+        toast.error('Хадгалахад алдаа гарлаа: ' + result.message);
       }
     } catch (err) {
       console.error('Validation or request error:', err);
-      message.error('Формыг шалгана уу.');
+      toast.error('Формыг шалгана уу.');
     }
   };
   
@@ -948,7 +1179,7 @@ const handleDistrictFilterChange = (value: number | null) => {
       const totalSum = newList.reduce((acc, item) => acc + item.price * item.quantity, 0);
   
       // Update form price field accordingly
-      form.setFieldsValue({ price: totalSum > 0 ? totalSum : undefined });
+      setCreateFields((prev) => ({ ...prev, price: totalSum > 0 ? String(totalSum) : '' }));
   
       return newList;
     });
@@ -962,80 +1193,98 @@ const handleDistrictFilterChange = (value: number | null) => {
 
   
 // Inside your component:
+const getApiAuthHeaders = () => {
+  const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null;
+  return {
+    'Content-Type': 'application/json',
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+  };
+};
+
+function legacyRowsToGrouped(formatted: ReturnType<typeof normalizeExcelRow>[]): ExcelImportDelivery[] {
+  return formatted.map((row) => ({
+    merchantName: row.merchantName,
+    phone: row.phone,
+    address: row.address,
+    price: row.price,
+    comment: row.comment,
+    district: row.district,
+    items: row.goods && row.number
+      ? [{ goodName: row.goods, quantity: parseInt(row.number, 10) || 0 }].filter((it) => it.goodName && it.quantity > 0)
+      : [],
+  }));
+}
+
+function aoaToHeaderRows(aoa: unknown[][]): Record<string, unknown>[] {
+  if (aoa.length < 2) return [];
+  const headers = aoa[0].map((h) => String(h ?? '').trim());
+  return aoa.slice(1).map((row) => {
+    const obj: Record<string, unknown> = {};
+    headers.forEach((h, i) => {
+      if (h) obj[h] = row[i] ?? '';
+    });
+    return obj;
+  });
+}
+
 const processExcelFile = async (file: File) => {
-  const reader = new FileReader();
+  try {
+    const aoa = await readXlsxFirstSheetAoa(file);
+    let grouped: ExcelImportDelivery[] = sheetRowsToImportDeliveries(aoa);
 
-  reader.onload = async (e) => {
-    const data = new Uint8Array(e.target?.result as ArrayBuffer);
-    const workbook = XLSX.read(data, { type: 'array' });
-    const sheetName =
-      workbook.SheetNames.find(
-        (name) => !['districts', 'readme'].includes(name.toLowerCase()),
-      ) || workbook.SheetNames[0];
-    const sheet = workbook.Sheets[sheetName];
+    if (grouped.length === 0) {
+      const formatted = aoaToHeaderRows(aoa)
+        .map((row) => normalizeExcelRow(row))
+        .filter((row) => row.merchantName && row.merchantName.trim() !== '');
+      grouped = legacyRowsToGrouped(formatted);
+    }
 
-    const json = XLSX.utils.sheet_to_json(sheet, {
-      defval: '',
-      raw: false,
+    if (grouped.length === 0) {
+      toast.error('Импортлох мөр олдсонгүй');
+      return;
+    }
+
+    const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/delivery/import`, {
+      method: 'POST',
+      headers: getApiAuthHeaders(),
+      body: JSON.stringify({ deliveries: grouped }),
     });
 
-    const formatted = json
-      .map((row: any) => normalizeExcelRow(row))
-      .filter((row: any) => row.merchantName && row.merchantName.trim() !== '');
+    const result = await response.json();
+    if (!response.ok || !result.success) {
+      const errors: string[] = Array.isArray(result.errors) ? result.errors : [];
+      const missingGoods: string[] = Array.isArray(result.missingGoodNames)
+        ? result.missingGoodNames
+        : errors
+            .map((line) => {
+              const m = String(line).match(/Бараа олдсонгүй — "([^"]+)"/);
+              return m ? m[1] : null;
+            })
+            .filter((n): n is string => Boolean(n));
+      const uniqueMissing = [...new Set(missingGoods)];
 
-    console.log('Total rows found:', json.length);
-    console.log('Filtered rows:', formatted.length);
-
-    try {
-      const CHUNK_SIZE = 100;
-      let totalInserted = 0;
-
-      for (let i = 0; i < formatted.length; i += CHUNK_SIZE) {
-        const chunk = formatted.slice(i, i + CHUNK_SIZE);
-        console.log(`Sending chunk ${i / CHUNK_SIZE + 1} with ${chunk.length} items`);
-
-        const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/delivery/import`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ deliveries: chunk }),
-        });
-
-        const result = await response.json();
-        if (result.success) {
-          totalInserted += result.inserted;
-          console.log(`Chunk ${i / CHUNK_SIZE + 1} inserted: ${result.inserted} items`);
+      if (errors.length > 0) {
+        setImportErrorList(errors);
+        setImportMissingGoodNames(uniqueMissing);
+        setImportErrorModalOpen(true);
+        if (uniqueMissing.length > 0) {
+          toast.error(`Олдоогүй барааны нэр: ${uniqueMissing.join(', ')}`);
         } else {
-          throw new Error(result.message || 'Chunk import failed');
+          toast.error(result.message || 'Импорт амжилтгүй');
         }
-
-        // Prevent server overload
-        await new Promise(resolve => setTimeout(resolve, 100));
+        return;
       }
-
-      alert(`${totalInserted} out of ${formatted.length} deliveries imported successfully.`);
-      
-      // ✅ Refresh delivery data after import
-      const refreshed = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/delivery`);
-      const refreshedResult = await refreshed.json();
-      if (refreshedResult.success) {
-        setDeliveryData(refreshedResult.data);
-      }
-
-    } catch (error) {
-      console.error('Import error:', error);
-      if (error instanceof Error) {
-        alert(`Import failed: ${error.message}`);
-      } else {
-        alert(`Import failed: ${String(error)}`);
-      }
+      throw new Error(result.message || 'Импорт амжилтгүй');
     }
-  };
 
-  reader.onerror = () => {
-    alert('File reading failed');
-  };
-
-  reader.readAsArrayBuffer(file);
+    toast.success(`${result.inserted ?? grouped.length} хүргэлт амжилттай импортлогдлоо`);
+    setRefreshKey((prev) => prev + 1);
+  } catch (error) {
+    console.error('Import error:', error);
+    toast.error(error instanceof Error ? error.message : 'Импорт хийхэд алдаа гарлаа');
+  } finally {
+    if (fileInputRef.current) fileInputRef.current.value = '';
+  }
 };
 
 const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
@@ -1065,7 +1314,7 @@ const loadAllItemsForPrint = async (deliveryIds: number[]) => {
     return newExpandedItems;
   } catch (error) {
     console.error('Error loading items for print:', error);
-    message.warning('Failed to load some items for printing');
+    toast.warning('Failed to load some items for printing');
     return expandedItems; // Return current items on error
   } finally {
     setLoadingRows(prev => prev.filter(id => !missingIds.includes(id)));
@@ -1158,439 +1407,526 @@ const handleExcelImport = (e: React.ChangeEvent<HTMLInputElement>) => {
     }
   };
   
+  const totalPages = Math.max(1, Math.ceil(pagination.total / pagination.pageSize) || 1);
+
   return (
-    <div style={{ paddingBottom: '100px' }}> {/* Adding padding to prevent overlap with fixed button */}
-      <h1 style={{ marginBottom: 24 }}>Хүргэлт</h1>
-
-      <Space style={{ marginBottom: 16 }} wrap>
-      <Input
-    placeholder="Filter by Phone"
-    value={phoneFilter}
-    onChange={(e) => setPhoneFilter(e.target.value)}
-    allowClear
-  />
+    <div className="flex min-h-0 flex-1 flex-col gap-2 pb-20" onFocusCapture={() => void fetchDriver()}>
+      <div className="flex items-center justify-between gap-3">
+        <h1 className="text-lg font-semibold tracking-tight">Хүргэлт</h1>
+        <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
           {hasPermission('delivery:excel_import_delivery') && (
-
-       <Select
-  placeholder="Filter by Driver"
-  style={{ width: 200 }}
-  onChange={handleRealDriverFilterChange}
-  onDropdownVisibleChange={(open) => {
-    if (open) fetchDriver(); // if you want to fetch on demand
-  }}
-  allowClear
-  showSearch
-  optionFilterProp="children"
->
-  {realdriver.map((driver) => (
-    <Option key={driver.id} value={driver.id}>
-      {driver.username || `Driver #${driver.id}`}
-    </Option>
-  ))}
-</Select>
-)}
-        <RangePicker
-          value={dateRange}
-          onChange={(range) => {
-            setDateRange(range ?? [null, null]);
-          }}
-        />
-       {statusList.map((status) => (
-       <Tag
-       key={status.id}
-       color={status.color}
-       onClick={() => toggleStatus(status.id)}
-       style={{
-         cursor: 'pointer',
-         userSelect: 'none',
-         border: selectedStatuses.includes(status.id) ? '2px solid #52c41a' : '2px solid transparent',
-         borderRadius: '4px',
-       }}
-     >
-       {status.status}
-     </Tag>
-     
-      ))}
-         <Button
-          type="primary"
-          style={{ marginLeft: 'auto' }}
-          onClick={handleDeliveryButton}
-        >
-          + Add Delivery
-        </Button>
-     {hasPermission('delivery:excel_import_delivery') && (
-  <>
-    {/* Add this to your filter section with other filters */}
-    <Select
-      placeholder="Дүүргээр шүүх"
-      style={{ width: 200 }}
-      value={districtFilter}
-      onChange={handleDistrictFilterChange}
-      allowClear
-    >
-      {districts.map((district) => (
-        <Option key={district.id} value={district.id}>
-          {district.name}
-        </Option>
-      ))}
-    </Select>
-    <Select
-      placeholder="Filter by Merchant"
-      style={{ width: 200 }}
-      onChange={handleDriverFilterChange}
-      onDropdownVisibleChange={(open) => {
-        if (open) fetchMerchant();
-      }}
-      allowClear
-      showSearch
-      optionFilterProp="children"
-    >
-      {merchants.map((driver) => (
-        <Option key={driver.id} value={driver.id}>
-          {driver.username || `Driver #${driver.id}`}
-        </Option>
-      ))}
-    </Select>
-  </>
-)}
-        {hasPermission('delivery:excel_import_delivery') && (
-        <>
-        <div
-  onClick={() => fileInputRef.current?.click()}
-  onDragOver={(e) => e.preventDefault()}
-  onDrop={handleDrop}
-  style={{
-    display: 'inline-block',
-    padding: '8px 16px',
-    border: '1px dashed #52c41a',
-    borderRadius: '4px',
-    backgroundColor: '#f6ffed',
-    color: '#389e0d',
-    fontWeight: 500,
-    cursor: 'pointer',
-    fontSize: '14px',
-  }}
->
-  📂 Import Excel
-</div>
-        <a
-          href="/delivery_import_template.xlsx"
-          download="delivery_import_template.xlsx"
-          style={{
-            display: 'inline-block',
-            padding: '8px 16px',
-            border: '1px solid #d9d9d9',
-            borderRadius: '4px',
-            backgroundColor: '#fff',
-            color: '#389e0d',
-            fontWeight: 500,
-            fontSize: '14px',
-            textDecoration: 'none',
-          }}
-        >
-          ⬇ Template
-        </a>
-        </>
-)}
-
-<input
-  ref={fileInputRef}
-  type="file"
-  accept=".xlsx, .xls"
-  style={{ display: 'none' }}
-  onChange={handleExcelImport}
-/>
-
-      </Space>
-
-      <Table
-  className="delivery-table-compact"
-  size="small"
-  rowSelection={rowSelection}
-  columns={columns}
-  dataSource={deliveryData}
-  rowKey="id"
-  pagination={{
-    current: pagination.current,
-    pageSize: pagination.pageSize,
-    total: pagination.total,
-    showSizeChanger: true,
-    pageSizeOptions: ['10', '50', '100', '1000'], // Add this line
-    onChange: (page, pageSize) => {
-      setPagination((prev) => ({
-        ...prev,
-        current: page,
-        pageSize: pageSize || prev.pageSize,
-      }));
-    },
-  }}
-  rowClassName={(record) => (record.is_paid ? 'paid-row' : '')}
-/>
-<Drawer
-  title="Хүргэлт үүсгэх"
-  placement="right"
-  visible={isDrawerVisible}
-  onClose={handleCloseDrawer}
-  width={500}  // wider drawer
-  bodyStyle={{ padding: '20px' }}
->
-  <Form form={form}  initialValues={{ merchantId: selectedMerchantId }}
-   layout="vertical">
-    {/* Merchant, phone, address, price (total), comment ... */}
-
-    {isMerchant ? (
-    <>
-      <Form.Item>
-        <div style={{
-          padding: '4px 11px',
-          border: '1px solid #d9d9d9',
-          borderRadius: 2,
-          backgroundColor: '#f5f5f5',
-          color: 'rgba(0, 0, 0, 0.85)',
-          minHeight: 25,
-        }}>
-          {username}
-        </div>
-      </Form.Item>
-
-      <Form.Item name="merchantId" hidden>
-        <Input type="hidden" value={selectedMerchantId} />
-      </Form.Item>
-    </>
-  ) : (
-    <Form.Item
-      label="Дэлгүүрийн нэр"
-      name="merchantId"
-      rules={[{ required: true, message: 'Please select a merchant!' }]}
-    >
-      <Select
-        placeholder="Select a merchant"
-        value={selectedMerchantId}
-        onChange={(value) => setSelectedMerchantId(value)}
-      >
-        {merchants.map((merchant) => (
-          <Select.Option key={merchant.id} value={merchant.id}>
-            {merchant.username}
-          </Select.Option>
-        ))}
-      </Select>
-    </Form.Item>
-  )}
-    <Form.Item
-      label="Утас"
-      name="phone"
-      rules={[{ required: true, message: 'Please input the phone number!' }]}
-    >
-      <Input placeholder="Enter phone number" />
-    </Form.Item>
-
-    <Form.Item
-      label="Хаяг"
-      name="address"
-    
-    >
-      <Input placeholder="Enter address" />
-    </Form.Item>
-
-<Form.Item
-  label="Дүүрэг"
-  name="dist_id"
-  rules={[{ required: true, message: 'Дүүрэг сонгоно уу!' }]}
->
-  <Select
-    placeholder="Дүүрэг сонгох"
-    onChange={(value) => setIsRural(value === 7)}
-  >
-    {districts.map((district) => (
-      <Select.Option key={district.id} value={district.id}>
-        {district.name}
-      </Select.Option>
-    ))}
-  </Select>
-</Form.Item>
-
-    <Form.Item
-  label="Үнэ"
-  name="price"
-  rules={[{ required: true, message: 'Please input the price!' }]}
->
-  <Input
-    placeholder="Enter price"
-    disabled={priceDisabled}
-    type="number"
-  />
-</Form.Item>
-
-    <Form.Item
-      label="Тайлбар"
-      name="comment"
-    
-    >
-      <Input placeholder="Enter comment" />
-    </Form.Item>
-  <Form.Item
-      label="Бараа"
-      name="goods"
-      rules={[{ required: true, message: 'Please input the good!' }]}
-    >
-      <Input placeholder="Enter good" />
-    </Form.Item>
- <Form.Item
-      label="Тоо"
-      name="number"
-      rules={[{ required: true, message: 'Please input the number!' }]}
-    >
-      <Input placeholder="Enter number" />
-    </Form.Item>
-
-    <Form.Item>
-  <Checkbox
-    checked={isPaid}
-    onChange={handleIsPaidChange}
-  >
-    Тооцоо хийсэн
-  </Checkbox>
-</Form.Item>
-
-
-<Form.Item>
-  <Checkbox
-    checked={isRural}
-    onChange={(e) => setIsRural(e.target.checked)}
-  >
-    Орон нутаг
-  </Checkbox>
-</Form.Item>
-    <Form.Item>
-      <Button type="primary" onClick={handleOk} block>
-        Үүсгэх
-      </Button>
-    </Form.Item>
-
-    <Form.Item>
-        <Checkbox checked={pullFromWarehouse} onChange={handleCheckboxChange}>
-          Агуулахаас бараа татах?
-        </Checkbox>
-      </Form.Item>
-
-    {pullFromWarehouse && (
-      <>
-        <Row gutter={8} style={{ marginBottom: 10 }}>
-          <Col span={8}>
-          <Select
-          value={selectedProduct}
-          placeholder="Бараа сонгох"
-          onChange={setSelectedProduct}
-          style={{ width: '100%' }}
-        >
-          {products.map(p => (
-            <Option key={p.id} value={p.id}>{p.name}</Option>
-          ))}
-        </Select>
-
-          </Col>
-
-          <Col span={6}>
-            <InputNumber
-              min={1}
-              value={quantity}
-              onChange={value => setQuantity(value || 1)}
-              style={{ width: '100%' }}
-              placeholder="Тоо ширхэг"
-            />
-          </Col>
-
-          <Col span={6}>
-            <InputNumber
-              min={0}
-              value={productPrice}
-              onChange={value => setProductPrice(value || 0)}
-              style={{ width: '100%' }}
-              placeholder="Үнэ"
-              formatter={value => `${value} ₮`}
-              parser={value => {
-                if (!value) return 0; // Return 0 when empty
-                const numericString = value.replace(/₮\s?|(,*)/g, '');
-                return Number(numericString);
-              }}
-                      />
-          </Col>
-
-          <Col span={4}>
-            <Button
-              type="primary"
-              onClick={handleAddProduct}
-              icon={<PlusOutlined />}
-              block
-            />
-          </Col>
-        </Row>
-
-        <List
-        bordered
-        size="small"
-        locale={{ emptyText: 'Бараа нэмэгдээгүй' }}
-        dataSource={productList}
-        renderItem={item => (
-          <List.Item
-            actions={[
-              <Button
-                danger
-                size="small"
-                icon={<DeleteOutlined />}
-                onClick={() => handleDeleteProduct(item.productId)}
-              />
-            ]}
-          >
-            <strong>{item.productName}</strong> - {item.quantity} ширхэг - {item.price.toLocaleString()} ₮
-          </List.Item>
+            <ImportButton type="button" text="Импорт" tooltip={false} onClick={() => fileInputRef.current?.click()} />
           )}
+          {hasPermission('delivery:excel_import_delivery') && (
+            <ExportButton
+              text="Template"
+              tooltip={false}
+              onClick={() => {
+                window.location.href = '/delivery_import_template.xlsx';
+              }}
+            />
+          )}
+          <CreateButton text="Хүргэлт нэмэх" tooltip={false} onClick={handleDeliveryButton} />
+        </div>
+      </div>
+
+      <Tabs
+        tabs={[{ id: 'list', label: 'Жагсаалт' }]}
+        activeTab={listTab}
+        onChange={setListTab}
+      />
+
+      <MFilters
+        dense
+        fields={deliveryFilterFields}
+        values={filterDraft}
+        onChange={(key, value) =>
+          setFilterDraft((prev) => ({ ...prev, [key]: value }))
+        }
+        onSearch={applyFilterDraft}
+        onClear={clearListFilters}
+        hasActiveFilters={hasActiveListFilters}
+      >
+        {statusList.length > 0 ? (
+          <>
+            <span className="shrink-0 text-[11px] font-medium text-muted-foreground">Төлөв:</span>
+            {statusList.map((status) => (
+              <button
+                key={status.id}
+                type="button"
+                onClick={() => {
+                  toggleStatus(status.id);
+                  setPagination((p) => ({ ...p, current: 1 }));
+                }}
+                className="shrink-0 rounded-full focus-visible:ring-2 focus-visible:ring-neon/40"
+              >
+                <Badge
+                  style={{ backgroundColor: status.color }}
+                  className={cn(
+                    'inline-flex cursor-pointer select-none items-center rounded-full border px-2.5 py-0.5 text-xs text-white',
+                    selectedStatuses.includes(status.id) ? 'border-neon ring-1 ring-neon/50' : 'border-transparent',
+                  )}
+                >
+                  {status.status}
+                </Badge>
+              </button>
+            ))}
+          </>
+        ) : null}
+      </MFilters>
+
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept=".xlsx, .xls"
+          className="hidden"
+          onChange={handleExcelImport}
         />
 
-      </>
-    )}
-  </Form>
-</Drawer>
+        <div className="flex min-h-0 flex-1 flex-col">
+          <div className={cn('min-h-[320px] flex-1 overflow-auto', tableCardClass, 'rounded-b-none border-b-0')}>
+          <MTable>
+            <MTableHeader className="sticky top-0 z-20">
+              <MTableRow>
+                <MTableHead className="w-[3%] text-center">
+                  <MCheckbox
+                    checked={allPageSelected ? true : somePageSelected ? 'indeterminate' : false}
+                    onCheckedChange={(v) => toggleAllPageDeliveries(v)}
+                  />
+                </MTableHead>
+                <MTableHead>Үүссэн огноо</MTableHead>
+                <MTableHead>Хүргэсэн огноо</MTableHead>
+                <MTableHead>Дүүрэг</MTableHead>
+                <MTableHead>Бараа</MTableHead>
+                <MTableHead className="w-[72px]">Тоо</MTableHead>
+                <MTableHead>Утас</MTableHead>
+                <MTableHead>Хаяг</MTableHead>
+                <MTableHead>Төлөв</MTableHead>
+                <MTableHead>Үнэ</MTableHead>
+                <MTableHead>Тайлбар</MTableHead>
+                {showStaffColumns && <MTableHead>Ж/тайлбар</MTableHead>}
+                {showStaffColumns && <MTableHead>Жолооч нэр</MTableHead>}
+                {showStaffColumns && (
+                  <MTableHead className="sticky right-0 z-20 min-w-[108px] bg-[color:var(--table-header-bg)] shadow-[-4px_0_12px_-8px_hsl(0_0%_0%/0.06)]">
+                    Үйлдэл
+                  </MTableHead>
+                )}
+              </MTableRow>
+            </MTableHeader>
+            <MTableBody>
+              {deliveryTableRows.length === 0 ? (
+                <MTableRow>
+                  <MTableCell
+                    colSpan={showStaffColumns ? 14 : 11}
+                    className="h-24 text-center text-muted-foreground"
+                  >
+                    Мэдээлэл байхгүй
+                  </MTableCell>
+                </MTableRow>
+              ) : (
+                deliveryTableRows.map((record) => (
+                  <MTableRow
+                    key={record.key}
+                    className={record.delivery.is_paid ? 'paid-row' : undefined}
+                  >
+                    {record.itemIndex === 0 ? (
+                      <MTableCell rowSpan={record.itemCount} className="text-center align-middle">
+                        <MCheckbox
+                          checked={selectedRowKeys.includes(record.delivery.id)}
+                          onCheckedChange={(checked) =>
+                            toggleDeliverySelection(record.delivery.id, checked)
+                          }
+                        />
+                      </MTableCell>
+                    ) : null}
+                    {record.itemIndex === 0 ? (
+                      <MTableCell rowSpan={record.itemCount} className="align-middle">
+                        {dayjs(record.delivery.createdAt).format('YYYY-MM-DD hh:mm A')}
+                      </MTableCell>
+                    ) : null}
+                    {record.itemIndex === 0 ? (
+                      <MTableCell rowSpan={record.itemCount} className="align-middle">
+                        {record.delivery.delivered_at
+                          ? dayjs(record.delivery.delivered_at).format('YYYY-MM-DD hh:mm A')
+                          : '-'}
+                      </MTableCell>
+                    ) : null}
+                    {record.itemIndex === 0 ? (
+                      <MTableCell rowSpan={record.itemCount} className="align-middle font-semibold text-emerald-400">
+                        {districtLabel(record.delivery)}
+                      </MTableCell>
+                    ) : null}
+                    <MTableCell>
+                      {record.item?.good?.name || record.delivery.goods || (
+                        <span className="text-muted-foreground">—</span>
+                      )}
+                    </MTableCell>
+                    <MTableCell>{record.item?.quantity ?? record.delivery.number ?? '—'}</MTableCell>
+                    {record.itemIndex === 0 ? (
+                      <MTableCell rowSpan={record.itemCount} className="align-middle font-medium">
+                        {record.delivery.phone}
+                      </MTableCell>
+                    ) : null}
+                    {record.itemIndex === 0 ? (
+                      <MTableCell rowSpan={record.itemCount} className="align-middle text-xs text-muted-foreground whitespace-normal">
+                        {record.delivery.address}
+                      </MTableCell>
+                    ) : null}
+                    {record.itemIndex === 0 ? (
+                      <MTableCell rowSpan={record.itemCount} className="align-middle">
+                        <Badge style={{ backgroundColor: record.delivery.status_name?.color }} className="text-white border-0">
+                          {record.delivery.status_name?.status}
+                        </Badge>
+                      </MTableCell>
+                    ) : null}
+                    {record.itemIndex === 0 ? (
+                      <MTableCell rowSpan={record.itemCount} className="align-middle">
+                        {record.delivery.price}
+                      </MTableCell>
+                    ) : null}
+                    {record.itemIndex === 0 ? (
+                      <MTableCell rowSpan={record.itemCount} className="align-middle">
+                        {record.delivery.comment || '—'}
+                      </MTableCell>
+                    ) : null}
+                    {showStaffColumns && record.itemIndex === 0 ? (
+                      <MTableCell rowSpan={record.itemCount} className="align-middle text-xs">
+                        <span
+                          title={record.delivery.driver_comment || ''}
+                          className={
+                            record.delivery.driver_comment ? 'text-sky-400' : 'text-muted-foreground'
+                          }
+                        >
+                          {record.delivery.driver_comment || 'Тайлбаргүй'}
+                        </span>
+                      </MTableCell>
+                    ) : null}
+                    {showStaffColumns && record.itemIndex === 0 ? (
+                      <MTableCell rowSpan={record.itemCount} className="align-middle">
+                        {record.delivery.driver?.username || '-'}
+                      </MTableCell>
+                    ) : null}
+                    {showStaffColumns && record.itemIndex === 0 ? (
+                      <MTableCell
+                        rowSpan={record.itemCount}
+                        className={cn(
+                          'sticky right-0 z-10 align-middle bg-inherit shadow-[-6px_0_10px_-8px_hsl(var(--border))]',
+                        )}
+                      >
+                        <div className="flex items-center gap-1">
+                          {record.delivery.image ? (
+                            <ViewButton
+                              text={false}
+                              size="icon-sm"
+                              tooltip="Зураг"
+                              onClick={() => handleViewImage(record.delivery.image!)}
+                            />
+                          ) : null}
+                          <EditButton
+                            text={false}
+                            size="icon-sm"
+                            onClick={() => handleEditClick(record.delivery)}
+                          />
+                          <HistoryButton
+                            disabled={historyLoading}
+                            onClick={() => handleViewHistory(record.delivery.id)}
+                          />
+                        </div>
+                      </MTableCell>
+                    ) : null}
+                  </MTableRow>
+                ))
+              )}
+            </MTableBody>
+          </MTable>
+          </div>
+          <TableFooter
+            className={cn('rounded-b-lg rounded-t-none', tableCardClass)}
+            total={pagination.total}
+            page={pagination.current}
+            totalPages={totalPages}
+            pageSize={pagination.pageSize}
+            pageSizeOptions={[10, 50, 100, 1000]}
+            onPageSizeChange={(pageSize) =>
+              setPagination((prev) => ({ ...prev, current: 1, pageSize }))
+            }
+            onPageChange={(page) => setPagination((prev) => ({ ...prev, current: page }))}
+          />
+        </div>
+
+        <Dialog open={importErrorModalOpen} onOpenChange={setImportErrorModalOpen}>
+          <DialogContent className="max-w-2xl max-h-[85vh] overflow-y-auto">
+            <DialogHeader>
+              <DialogTitle>Импортын алдаа</DialogTitle>
+            </DialogHeader>
+            {importMissingGoodNames.length > 0 && (
+              <div className="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm">
+                <p className="font-medium mb-2">Олдоогүй барааны нэр (агуулахад бүртгэгдээгүй)</p>
+                <ul className="list-disc pl-5">
+                  {importMissingGoodNames.map((name) => (
+                    <li key={name}>
+                      <strong>{name}</strong>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            <p className="text-sm">Дараах алдаануудыг зассны дараа дахин импорт хийнэ үү:</p>
+            <ul className="max-h-80 overflow-auto list-disc pl-5 text-sm">
+              {importErrorList.map((err, idx) => (
+                <li key={`${idx}-${err}`} className="mb-1.5">
+                  {err}
+                </li>
+              ))}
+            </ul>
+            <DialogFooter>
+              <Button type="button" onClick={() => setImportErrorModalOpen(false)}>
+                Ойлголоо
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+
+        <AdminDrawer
+          title="Хүргэлт үүсгэх"
+          description="Хүргэлтийн үндсэн мэдээлэл оруулна уу"
+          open={isDrawerVisible}
+          onClose={handleCloseDrawer}
+          onSubmit={() => void handleOk()}
+          submitText="Үүсгэх"
+        >
+          <div className="space-y-5">
+            <div className="rounded-lg border border-[color:var(--table-row-line)] bg-muted/30 px-3 py-2.5 text-sm">
+              <span className="text-xs text-muted-foreground">Дэлгүүр</span>
+              <p className="font-medium">
+                {isMerchant
+                  ? username
+                  : (merchants.find((m) => m.id === selectedMerchantId)?.username ?? '1018')}
+              </p>
+            </div>
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="space-y-1.5 sm:col-span-1">
+                <Label htmlFor="create-phone" className="text-xs text-muted-foreground">
+                  Утас
+                </Label>
+                <MInput
+                  id="create-phone"
+                  className="h-9 text-sm"
+                  placeholder="Утасны дугаар"
+                  value={createFields.phone}
+                  onChange={(e) => setCreateFields((p) => ({ ...p, phone: e.target.value }))}
+                />
+              </div>
+              <div className="space-y-1.5 sm:col-span-1">
+                <Label className="text-xs text-muted-foreground">Дүүрэг</Label>
+                <MSelect
+                  triggerClassName="h-9 text-sm"
+                  placeholder="Дүүрэг сонгох"
+                  value={createFields.dist_id || null}
+                  onValueChange={(v) => {
+                    setCreateFields((p) => ({ ...p, dist_id: v ?? '' }));
+                    setIsRural(Number(v) === 7);
+                  }}
+                  options={districts.map((d) => ({ value: String(d.id), label: d.name }))}
+                />
+              </div>
+              <div className="space-y-1.5 sm:col-span-2">
+                <Label htmlFor="create-address" className="text-xs text-muted-foreground">
+                  Хаяг
+                </Label>
+                <MInput
+                  id="create-address"
+                  className="h-9 text-sm"
+                  placeholder="Бүтэн хаяг"
+                  value={createFields.address}
+                  onChange={(e) => setCreateFields((p) => ({ ...p, address: e.target.value }))}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="create-price" className="text-xs text-muted-foreground">
+                  Үнэ
+                </Label>
+                <MInput
+                  id="create-price"
+                  className="h-9 text-sm"
+                  type="number"
+                  placeholder="Үнэ (₮)"
+                  disabled={priceDisabled}
+                  value={createFields.price}
+                  onChange={(e) => setCreateFields((p) => ({ ...p, price: e.target.value }))}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="create-number" className="text-xs text-muted-foreground">
+                  Тоо
+                </Label>
+                <MInput
+                  id="create-number"
+                  className="h-9 text-sm"
+                  placeholder="Тоо ширхэг"
+                  value={createFields.number}
+                  onChange={(e) => setCreateFields((p) => ({ ...p, number: e.target.value }))}
+                />
+              </div>
+              <div className="space-y-1.5 sm:col-span-2">
+                <Label htmlFor="create-goods" className="text-xs text-muted-foreground">
+                  Бараа
+                </Label>
+                <MInput
+                  id="create-goods"
+                  className="h-9 text-sm"
+                  placeholder="Барааны нэр / товч тайлбар"
+                  value={createFields.goods}
+                  onChange={(e) => setCreateFields((p) => ({ ...p, goods: e.target.value }))}
+                />
+              </div>
+              <div className="space-y-1.5 sm:col-span-2">
+                <Label htmlFor="create-comment" className="text-xs text-muted-foreground">
+                  Тайлбар
+                </Label>
+                <MInput
+                  id="create-comment"
+                  className="h-9 text-sm"
+                  placeholder="Нэмэлт тайлбар"
+                  value={createFields.comment}
+                  onChange={(e) => setCreateFields((p) => ({ ...p, comment: e.target.value }))}
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap gap-x-6 gap-y-3 rounded-lg border border-[color:var(--table-row-line)] bg-muted/20 px-3 py-3">
+              <MCheckbox
+                id="is-paid"
+                checked={isPaid}
+                onCheckedChange={(c) => handleIsPaidChange(c)}
+                label="Тооцоо хийсэн"
+              />
+              <MCheckbox id="is-rural" checked={isRural} onCheckedChange={(c) => setIsRural(c)} label="Орон нутаг" />
+              <MCheckbox
+                id="pull-warehouse"
+                checked={pullFromWarehouse}
+                onCheckedChange={() => handleCheckboxChange()}
+                label="Агуулахаас бараа татах"
+              />
+            </div>
+
+            {pullFromWarehouse && (
+              <div className="space-y-3 rounded-lg border border-[color:var(--table-row-line)] bg-muted/10 p-4">
+                <p className="text-xs font-medium text-muted-foreground">Агуулахын бараа</p>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-12 sm:items-end">
+                  <div className="sm:col-span-5">
+                    <MSelect
+                      triggerClassName="h-9 text-sm"
+                      placeholder="Бараа сонгох"
+                      value={selectedProduct}
+                      onValueChange={setSelectedProduct}
+                      options={products.map((p) => ({ value: p.id, label: p.name }))}
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <MInput
+                      type="number"
+                      className="h-9 text-sm"
+                      min={1}
+                      value={String(quantity)}
+                      onChange={(e) => setQuantity(Number(e.target.value) || 1)}
+                      placeholder="Тоо"
+                    />
+                  </div>
+                  <div className="sm:col-span-3">
+                    <MInput
+                      type="number"
+                      className="h-9 text-sm"
+                      min={0}
+                      value={String(productPrice)}
+                      onChange={(e) => setProductPrice(Number(e.target.value) || 0)}
+                      placeholder="Үнэ"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      className="h-9 w-full bg-neon/85 text-white hover:bg-neon"
+                      onClick={handleAddProduct}
+                    >
+                      <Plus className="mr-1 h-4 w-4" />
+                      Нэмэх
+                    </Button>
+                  </div>
+                </div>
+                <ul className="divide-y divide-[color:var(--table-row-line)] rounded-md border border-[color:var(--table-row-line)] text-sm">
+                  {productList.length === 0 ? (
+                    <li className="p-3 text-muted-foreground">Бараа нэмэгдээгүй</li>
+                  ) : (
+                    productList.map((item) => (
+                      <li
+                        key={item.productId}
+                        className="flex items-center justify-between gap-2 px-3 py-2.5"
+                      >
+                        <span className="text-muted-foreground">
+                          <span className="font-medium text-foreground">{item.productName}</span>
+                          {' · '}
+                          {item.quantity} ш · {item.price.toLocaleString()} ₮
+                        </span>
+                        <Button
+                          type="button"
+                          variant="destructive"
+                          size="icon"
+                          className="h-8 w-8 shrink-0"
+                          onClick={() => handleDeleteProduct(item.productId)}
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </Button>
+                      </li>
+                    ))
+                  )}
+                </ul>
+              </div>
+            )}
+          </div>
+        </AdminDrawer>
       {/* Fixed Bottom Section */}
       {hasPermission('delivery:excel_import_delivery') && (
 
 
-      <div style={{ position: 'fixed', bottom: 0, left: 0, width: '100%', background: '#fff', padding: '16px 24px', borderTop: '1px solid #ddd', zIndex: 1050, boxShadow: '0 -2px 8px rgba(0,0,0,0.1)' }}>
-        <Space style={{ marginRight: 16 }}>
+      <div className="fixed bottom-0 left-0 right-0 z-50 border-t border-border bg-card/95 backdrop-blur px-6 py-4 shadow-lg">
+        <div className="flex flex-wrap items-center gap-2">
           <div>
             {selectedRowKeys.length} item(s) selected
           </div>
           <Button
-            type="primary"
+            type="button"
             onClick={handleAllocateToDriver}
             disabled={selectedRowKeys.length === 0}
           >
             Allocate to Driver
           </Button>
           <Button
-            type="primary"
-            danger
+            type="button"
+            variant="destructive"
             onClick={(e) => { e.preventDefault(); e.stopPropagation(); handleDelete(); }}
             disabled={selectedRowKeys.length === 0}
           >
             Устгах
           </Button>
           <Button
-            type="primary"
+            type="button"
             onClick={handleStatus}
             disabled={selectedRowKeys.length === 0}
           >
             Төлөв солих
           </Button>
           <Button
-            type="primary"
+            type="button"
             onClick={() => setIsDistrictModal(true)}
             disabled={selectedRowKeys.length === 0}
           >
             Дүүрэг солих
           </Button>
 <Button
-  type="primary"
+  type="button"
   disabled={selectedRowKeys.length === 0}
   onClick={async () => {
     try {
@@ -1744,14 +2080,15 @@ const handleExcelImport = (e: React.ChangeEvent<HTMLInputElement>) => {
       }
     } catch (error) {
       console.error('Print error:', error);
-      message.error('Failed to load items for printing');
+      toast.error('Failed to load items for printing');
     }
   }}
 >
   Print Selected
 </Button>
 <Button
-  type="default"
+  type="button"
+  variant="outline"
   disabled={selectedRowKeys.length === 0}
   onClick={() => {
     const selectedRows = deliveryData.filter(item =>
@@ -1781,194 +2118,341 @@ const handleExcelImport = (e: React.ChangeEvent<HTMLInputElement>) => {
     // Export Excel file
     XLSX.writeFile(workbook, 'selected_deliveries.xlsx');
   }}
-  style={{ marginLeft: 8 }} // Хажууд зай авах
 >
   Export Excel
 </Button>
-        </Space>
-        
+        </div>
       </div>
       )}
-      <Modal
-        title="Select Driver"
-        visible={isModalVisible}
-        onCancel={() => setIsModalVisible(false)}
-        onOk={handleSaveAllocation}
-        okText="Save"
-        cancelText="Cancel"
-      >
-        <Select
-          style={{ width: '100%' }}
-          placeholder="Select a driver"
-          onChange={handleDriverSelection}
-          value={selectedDriverId}
-        >
-          {drivers.map((driver) => (
-            <Option key={driver.id} value={driver.id}>
-              {driver.username}
-            </Option>
-          ))}
-        </Select>
-      </Modal>
-      <Modal
-        title="Дүүрэг солих"
-        visible={isDistrictModal}
-        onCancel={() => {
-          setIsDistrictModal(false);
-          setSelectDistrictId(null);
-        }}
-        onOk={handleDistrictChange}
-        okText="Хадгалах"
-        cancelText="Цуцлах"
-      >
-        <Select
-          style={{ width: '100%' }}
-          placeholder="Дүүрэг сонгох"
-          onChange={(value: number) => setSelectDistrictId(value)}
-          value={selectDistrictId}
-        >
-          {districts.map((district) => (
-            <Option key={district.id} value={district.id}>
-              {district.name}
-            </Option>
-          ))}
-        </Select>
-      </Modal>
-      <Modal
-        title="Select status"
-        visible={isStatusModal}
-        onCancel={() => setIsStatusModal(false)}
-        onOk={handeStatusChange}
-        okText="Save"
-        cancelText="Cancel"
-      >
-        <Select
-          style={{ width: '100%' }}
-          placeholder="Select a status"
-          onChange={handleStatusSelection}
-          value={selectStatusId}
-        >
-          {status.map((stat) => (
-            <Option key={stat.id} value={stat.id}>
-              {stat.status}
-            </Option>
-          ))}
-        </Select>
-      </Modal>
 
-<Modal
-  title="Delivery History"
-  visible={isHistoryModal}
-  onCancel={() => setIsHistoryModal(false)}
-  footer={[
-    <Button key="close" onClick={() => setIsHistoryModal(false)}>
-      Close
-    </Button>
-  ]}
-  width={800}
->
-  {deliveryHistory.length === 0 ? (
-    <p>No history found</p>
-  ) : (
-    <Table
-      dataSource={deliveryHistory}
-      rowKey="id"
-      pagination={false}
-      size="small"
-      columns={[
-        {
-          title: 'Date',
-          dataIndex: 'createdAt',
-          key: 'createdAt',
-          render: (text: string) => dayjs(text).format('YYYY-MM-DD HH:mm'),
-          width: 150,
-        },
-        {
-          title: 'Status',
-          dataIndex: ['status_name', 'status'],
-          key: 'status',
-          render: (status: string, record: DeliveryHistory) => (
-            <Tag color={record.status_name.color}>
-              {status}
-            </Tag>
-          ),
-        },
-        {
-          title: 'Driver',
-          dataIndex: ['driver', 'username'],
-          key: 'driver',
-          render: (driverName: string, record: DeliveryHistory) => 
-            record.driver ? `${driverName} (${record.driver.phone})` : '-',
-        },
-      ]}
-    />
-  )}
-</Modal>
-     <Modal
-        title="Хүргэлтийн зураг"
-        visible={isImageModalVisible}
-        onCancel={handleCloseImageModal}
-        footer={[
-          <Button key="close" onClick={handleCloseImageModal}>
-            Хаах
-          </Button>
-        ]}
-        width={800}
-        bodyStyle={{ textAlign: 'center', padding: '20px' }}
-      >
-        {selectedImageUrl && (
-          <Image
-            src={selectedImageUrl}
-            alt="Delivery Image"
-            style={{ maxWidth: '100%', maxHeight: '70vh', objectFit: 'contain' }}
-            placeholder={
-              <div style={{ padding: '50px', textAlign: 'center' }}>
-                Зураг ачаалж байна...
+        <Dialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>
+                Та {selectedRowKeys.length} ширхэг хүргэлтийг устгахдаа итгэлтэй байна уу?
+              </DialogTitle>
+            </DialogHeader>
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setDeleteDialogOpen(false)}>
+                Үгүй
+              </Button>
+              <Button type="button" variant="destructive" onClick={() => void confirmBulkDelete()}>
+                Тийм
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+
+        <Dialog open={isModalVisible} onOpenChange={setIsModalVisible}>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>Select Driver</DialogTitle>
+            </DialogHeader>
+            <Select
+              value={selectedDriverId ? String(selectedDriverId) : undefined}
+              onValueChange={(v) => handleDriverSelection(Number(v))}
+            >
+              <SelectTrigger>
+                <SelectValue placeholder="Select a driver" />
+              </SelectTrigger>
+              <SelectContent>
+                {drivers.map((driver) => (
+                  <SelectItem key={driver.id} value={String(driver.id)}>
+                    {driver.username}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setIsModalVisible(false)}>
+                Cancel
+              </Button>
+              <Button type="button" onClick={() => void handleSaveAllocation()}>
+                Save
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+
+        <Dialog
+          open={isDistrictModal}
+          onOpenChange={(open) => {
+            setIsDistrictModal(open);
+            if (!open) setSelectDistrictId(null);
+          }}
+        >
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>Дүүрэг солих</DialogTitle>
+            </DialogHeader>
+            <Select
+              value={selectDistrictId ? String(selectDistrictId) : undefined}
+              onValueChange={(v) => setSelectDistrictId(Number(v))}
+            >
+              <SelectTrigger>
+                <SelectValue placeholder="Дүүрэг сонгох" />
+              </SelectTrigger>
+              <SelectContent>
+                {districts.map((district) => (
+                  <SelectItem key={district.id} value={String(district.id)}>
+                    {district.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setIsDistrictModal(false)}>
+                Цуцлах
+              </Button>
+              <Button type="button" onClick={() => void handleDistrictChange()}>
+                Хадгалах
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+
+        <Dialog open={isStatusModal} onOpenChange={setIsStatusModal}>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>Select status</DialogTitle>
+            </DialogHeader>
+            <Select
+              value={selectStatusId ? String(selectStatusId) : undefined}
+              onValueChange={(v) => handleStatusSelection(Number(v))}
+            >
+              <SelectTrigger>
+                <SelectValue placeholder="Select a status" />
+              </SelectTrigger>
+              <SelectContent>
+                {status.map((stat) => (
+                  <SelectItem key={stat.id} value={String(stat.id)}>
+                    {stat.status}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setIsStatusModal(false)}>
+                Cancel
+              </Button>
+              <Button type="button" onClick={() => void handeStatusChange()}>
+                Save
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+
+        <Dialog open={isHistoryModal} onOpenChange={setIsHistoryModal}>
+          <DialogContent className="max-w-3xl">
+            <DialogHeader>
+              <DialogTitle>Delivery History</DialogTitle>
+            </DialogHeader>
+            {deliveryHistory.length === 0 ? (
+              <p>No history found</p>
+            ) : (
+              <div className="rounded-md border border-border overflow-x-auto">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Date</TableHead>
+                      <TableHead>Status</TableHead>
+                      <TableHead>Driver</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {deliveryHistory.map((row) => (
+                      <TableRow key={row.id}>
+                        <TableCell>{dayjs(row.createdAt).format('YYYY-MM-DD HH:mm')}</TableCell>
+                        <TableCell>
+                          <Badge
+                            style={{ backgroundColor: row.status_name.color }}
+                            className="text-white border-0"
+                          >
+                            {row.status_name.status}
+                          </Badge>
+                        </TableCell>
+                        <TableCell>
+                          {row.driver
+                            ? `${row.driver.username} (${row.driver.phone})`
+                            : '-'}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
               </div>
-            }
-          />
-        )}
-      </Modal>
+            )}
+            <DialogFooter>
+              <Button type="button" onClick={() => setIsHistoryModal(false)}>
+                Close
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
 
-    <Modal
-  title="Edit Delivery Information"
-  visible={isEditModal}
-  onOk={handleEdit}
-  onCancel={() => setIsEditModal(false)} // This was missing
-  okText="Save"
-  cancelText="Cancel"
-  width={600}
->
-  <Form form={form} layout="vertical">
-    <Form.Item name="phone" label="Phone" rules={[{ required: true, message: 'Please enter phone number' }]}>
-      <Input />
-    </Form.Item>
-    <Form.Item name="address" label="Address">
-      <Input />
-    </Form.Item>
-    <Form.Item name="dist_id" label="Дүүрэг" rules={[{ required: true, message: 'Дүүрэг сонгоно уу' }]}>
-      <Select placeholder="Дүүрэг сонгох">
-        {districts.map((district) => (
-          <Select.Option key={district.id} value={district.id}>
-            {district.name}
-          </Select.Option>
-        ))}
-      </Select>
-    </Form.Item>
-    <Form.Item name="price" label="Price" rules={[{ required: true, message: 'Please enter price' }]}>
-      <Input type="number" />
-    </Form.Item>
-    <Form.Item name="goods" label="Goods" rules={[{ required: true, message: 'Please enter goods' }]}>
-      <Input />
-    </Form.Item>
-    <Form.Item name="number" label="Number" rules={[{ required: true, message: 'Please enter number' }]}>
-      <Input />
-    </Form.Item>
-    <Form.Item name="comment" label="Comment">
-      <Input.TextArea rows={3} />
-    </Form.Item>
-  </Form>
-</Modal>
+        <Dialog open={isImageModalVisible} onOpenChange={setIsImageModalVisible}>
+          <DialogContent className="max-w-3xl">
+            <DialogHeader>
+              <DialogTitle>Хүргэлтийн зураг</DialogTitle>
+            </DialogHeader>
+            {selectedImageUrl ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={selectedImageUrl}
+                alt="Delivery"
+                className="mx-auto max-h-[70vh] w-full object-contain"
+              />
+            ) : null}
+            <DialogFooter>
+              <Button type="button" onClick={handleCloseImageModal}>
+                Хаах
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+
+        <AdminDrawer
+          title="Хүргэлт засах"
+          description="Үндсэн мэдээлэл болон агуулахын барааны жагсаалт"
+          open={isEditDrawerOpen}
+          onClose={handleCloseEditDrawer}
+          onSubmit={() => void handleEdit()}
+          submitText="Хадгалах"
+        >
+          <div className="space-y-5">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label htmlFor="edit-phone" className="text-xs text-muted-foreground">
+                  Утас
+                </Label>
+                <MInput
+                  id="edit-phone"
+                  className="h-9 text-sm"
+                  value={editFields.phone}
+                  onChange={(e) => setEditFields((p) => ({ ...p, phone: e.target.value }))}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label className="text-xs text-muted-foreground">Дүүрэг</Label>
+                <MSelect
+                  triggerClassName="h-9 text-sm"
+                  placeholder="Дүүрэг сонгох"
+                  value={editFields.dist_id || null}
+                  onValueChange={(v) => setEditFields((p) => ({ ...p, dist_id: v ?? '' }))}
+                  options={districts.map((d) => ({ value: String(d.id), label: d.name }))}
+                />
+              </div>
+              <div className="space-y-1.5 sm:col-span-2">
+                <Label htmlFor="edit-address" className="text-xs text-muted-foreground">
+                  Хаяг
+                </Label>
+                <MInput
+                  id="edit-address"
+                  className="h-9 text-sm"
+                  value={editFields.address}
+                  onChange={(e) => setEditFields((p) => ({ ...p, address: e.target.value }))}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="edit-price" className="text-xs text-muted-foreground">
+                  Үнэ
+                </Label>
+                <MInput
+                  id="edit-price"
+                  className="h-9 text-sm"
+                  type="number"
+                  value={editFields.price}
+                  onChange={(e) => setEditFields((p) => ({ ...p, price: e.target.value }))}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="edit-comment" className="text-xs text-muted-foreground">
+                  Тайлбар
+                </Label>
+                <MInput
+                  id="edit-comment"
+                  className="h-9 text-sm"
+                  value={editFields.comment}
+                  onChange={(e) => setEditFields((p) => ({ ...p, comment: e.target.value }))}
+                />
+              </div>
+            </div>
+
+            <div className="space-y-3 rounded-lg border border-[color:var(--table-row-line)] bg-muted/10 p-4">
+              <p className="text-xs font-medium text-muted-foreground">Бараа (олон мөр)</p>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-12 sm:items-end">
+                  <div className="sm:col-span-7">
+                    <MSelect
+                      triggerClassName="h-9 text-sm"
+                      placeholder="Бараа сонгох"
+                      value={editSelectedProduct}
+                      onValueChange={setEditSelectedProduct}
+                      disabled={editProducts.length === 0}
+                      options={editProducts.map((p) => ({ value: p.id, label: p.name }))}
+                    />
+                  </div>
+                  <div className="sm:col-span-3">
+                    <MInput
+                      type="number"
+                      className="h-9 text-sm"
+                      min={1}
+                      value={String(editQuantity)}
+                      onChange={(e) => setEditQuantity(Number(e.target.value) || 1)}
+                      placeholder="Тоо"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      className="h-9 w-full bg-neon/85 text-white hover:bg-neon"
+                      onClick={handleEditAddProduct}
+                    >
+                      <Plus className="mr-1 h-4 w-4" />
+                      Нэмэх
+                    </Button>
+                  </div>
+                </div>
+              {editProducts.length === 0 ? (
+                <p className="text-xs text-muted-foreground">
+                  Агуулахын бараа ачаалагдаж байна эсвэл байхгүй байна.
+                </p>
+              ) : null}
+              <ul className="divide-y divide-[color:var(--table-row-line)] rounded-md border border-[color:var(--table-row-line)] text-sm">
+                {editProductList.length === 0 ? (
+                  <li className="p-3 text-muted-foreground">Барааны мөр байхгүй</li>
+                ) : (
+                  editProductList.map((item, index) => (
+                    <li
+                      key={`${item.productId}-${index}`}
+                      className="flex items-center justify-between gap-2 px-3 py-2"
+                    >
+                      <span>
+                        <span className="font-medium text-foreground">{item.productName}</span>
+                        <span className="text-muted-foreground"> · {item.quantity} ш</span>
+                      </span>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="h-8 w-8 shrink-0 text-destructive hover:text-destructive"
+                        onClick={() => handleEditDeleteProduct(index)}
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </Button>
+                    </li>
+                  ))
+                )}
+              </ul>
+              {editProductList.length > 0 ? (
+                <p className="text-xs text-muted-foreground">
+                  Нийт тоо: {productItemsToSummary(editProductList).number} ·{' '}
+                  {productItemsToSummary(editProductList).goods}
+                </p>
+              ) : null}
+            </div>
+          </div>
+        </AdminDrawer>
     </div>
   );
 }

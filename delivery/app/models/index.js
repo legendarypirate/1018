@@ -45,6 +45,7 @@ db.requests = require("./request.model.js")(sequelize, Sequelize);
 db.delivery_items = require("./delivery_item.model.js")(sequelize, Sequelize);
 
 db.histories = require("./history.model.js")(sequelize, Sequelize);
+db.good_histories = require("./good_history.model.js")(sequelize, Sequelize);
 
 db.role_permissions = require("./role_permission.model.js")(sequelize, Sequelize);
 
@@ -86,8 +87,8 @@ db.permissions.belongsToMany(db.roles, {
 });
 
 // Add belongsTo associations on role_permissions to allow eager loading
-db.role_permissions.belongsTo(db.roles, { foreignKey: 'role_id' });
-db.role_permissions.belongsTo(db.permissions, { foreignKey: 'permission_id' });
+db.role_permissions.belongsTo(db.roles, { foreignKey: 'role_id', as: 'role' });
+db.role_permissions.belongsTo(db.permissions, { foreignKey: 'permission_id', as: 'permission' });
 //aguulahiin baraa
 
 // Good belongs to a merchant (User)
@@ -141,6 +142,33 @@ db.goods.belongsTo(db.wares, {
   foreignKey: 'ware_id',
   as: 'ware', // good.ware
 });
+
+// Good History associations
+db.goods.hasMany(db.good_histories, {
+  foreignKey: 'good_id',
+  as: 'histories',
+});
+db.good_histories.belongsTo(db.goods, {
+  foreignKey: 'good_id',
+  as: 'good',
+});
+db.good_histories.belongsTo(db.deliveries, {
+  foreignKey: 'delivery_id',
+  as: 'delivery',
+});
+db.deliveries.hasMany(db.good_histories, {
+  foreignKey: 'delivery_id',
+  as: 'good_histories',
+});
+db.good_histories.belongsTo(db.users, {
+  foreignKey: 'user_id',
+  as: 'user',
+});
+db.users.hasMany(db.good_histories, {
+  foreignKey: 'user_id',
+  as: 'good_histories',
+});
+
 
 
 

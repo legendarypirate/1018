@@ -1,8 +1,9 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { Card, Col, Row, Spin, message } from 'antd';
+import { Loader2 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
+import { cn } from '@/lib/utils';
 
 type Status = {
   id: number;
@@ -10,13 +11,12 @@ type Status = {
   color: string | null;
 };
 
-const Dashboard = () => {
+export default function Dashboard() {
   const router = useRouter();
 
   const [statuses, setStatuses] = useState<Status[]>([]);
   const [counts, setCounts] = useState<Record<number, number>>({});
   const [loading, setLoading] = useState(true);
-  const [merchantId, setMerchantId] = useState<number | null>(null);
 
   const fetchStatusesAndCounts = async (merchant_id: number | null) => {
     try {
@@ -37,68 +37,58 @@ const Dashboard = () => {
       setCounts(countData);
     } catch (error) {
       console.error('Error fetching data:', error);
-      message.error('Алдаа гарлаа');
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
+    document.title = 'Хянах самбар';
     const userData = typeof window !== 'undefined' ? localStorage.getItem('user') : null;
     const parsedUser = userData ? JSON.parse(userData) : null;
     const merchant_id = parsedUser?.role === 2 ? parsedUser.id : null;
-    setMerchantId(merchant_id);
-
-    fetchStatusesAndCounts(merchant_id);
+    void fetchStatusesAndCounts(merchant_id);
   }, []);
 
   return (
-    <div style={{ padding: 24 }}>
-      <h1 style={{ marginBottom: 24 }}>Хүргэлтийн төлөвийн хяналтын самбар</h1>
+    <div className="space-y-4 text-foreground">
+      <h1 className="text-lg font-semibold tracking-tight">
+        Хүргэлтийн төлөвийн хяналтын самбар
+      </h1>
 
       {loading ? (
-        <Spin size="large" />
+        <div className="flex justify-center py-16">
+          <Loader2 className="h-8 w-8 animate-spin text-neon" aria-label="Ачааллаж байна" />
+        </div>
       ) : (
-        <Row gutter={[16, 16]}>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
           {statuses.map((status) => {
-            const borderColor = status.color || '#1890ff';
+            const accent = status.color || '#21cda8';
+            const count = counts[status.id] || 0;
             return (
-              <Col key={status.id} xs={24} sm={12} md={12} lg={6}>
-                <Card
-                  hoverable
-                  title={status.status}
-                  bordered
-                  onClick={() =>
-                    router.push(`/admin/delivery?status_ids=${status.id}`)
-                  }
-                  style={{
-                    cursor: 'pointer',
-                    textAlign: 'center',
-                    borderLeft: `5px solid ${borderColor}`,
-                    borderRadius: 12,
-                    boxShadow: '0 2px 8px rgba(0,0,0,.06)',
-                  }}
-                  headStyle={{
-                    background: '#f5f5f5',
-                    fontWeight: 600,
-                    fontSize: 16,
-                  }}
-                >
-                  <div style={{ fontSize: 36, fontWeight: 'bold', color: borderColor }}>
-                    {counts[status.id] || 0}
-                  </div>
-                </Card>
-              </Col>
+              <button
+                key={status.id}
+                type="button"
+                onClick={() => router.push(`/admin/delivery?status_ids=${status.id}`)}
+                className={cn(
+                  'overflow-hidden rounded-lg border border-[color:var(--table-row-line)] bg-card text-left shadow-sm',
+                  'transition-colors hover:bg-muted/35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neon/40',
+                )}
+                style={{ borderLeftWidth: 4, borderLeftColor: accent }}
+              >
+                <div className="border-b border-[color:var(--table-row-line)] bg-[color:var(--table-header-bg)] px-3 py-2.5">
+                  <span className="text-sm font-semibold text-foreground">{status.status}</span>
+                </div>
+                <div className="px-3 py-5 text-center">
+                  <span className="text-4xl font-bold tabular-nums" style={{ color: accent }}>
+                    {count}
+                  </span>
+                </div>
+              </button>
             );
           })}
-        </Row>
+        </div>
       )}
     </div>
   );
-};
-
-export default Dashboard;
-
-
-//tulbur tulugdsun esehiig jagsaaltad yalgah, anh uusgehed tulbur tulsun gej checkleed uusgeh, oron nutgiih gej neg uusgeh, oron nutgiinh bol hurgesen darah ued utas, mashinii nomer bicheed hadgalana, ugui bol hurgegdku , joloochiin tailan dr nogoortson bol -3999 g zuer 0 blgah, 
-//hariltsagch report harah hesgiig zasah
+}

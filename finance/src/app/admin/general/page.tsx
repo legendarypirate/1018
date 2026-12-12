@@ -1,30 +1,27 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
-import {
-  Button,
-  Card,
-  DatePicker,
-  Flex,
-  notification,
-  Select,
-  Space,
-  Statistic,
-  Table,
-  Tag,
-  Typography,
-} from 'antd';
-import type { ColumnsType } from 'antd/es/table';
-import {
-  DownloadOutlined,
-  MailOutlined,
-  SearchOutlined,
-} from '@ant-design/icons';
+import { toast } from 'sonner';
 import dayjs, { Dayjs } from 'dayjs';
+import { Download, Mail, Search } from 'lucide-react';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { cn } from '@/lib/utils';
+import {
+  MCheckbox,
+  MDatepicker,
+  MSelect,
+  MTable,
+  MTableBody,
+  MTableCell,
+  MTableHead,
+  MTableHeader,
+  MTableRow,
+  tableCardClass,
+  cardClass,
+} from '@/components/custom';
+import { Loader2 } from 'lucide-react';
 import * as XLSX from 'xlsx';
-
-const { RangePicker } = DatePicker;
-const { Text, Title } = Typography;
 
 const DRIVER_FEE = 8000;
 const MERCHANT_FEE = 7000;
@@ -126,10 +123,11 @@ export default function ReportPage() {
   const effectiveType: ReportType = isCustomer ? 'merchant' : reportType;
   const isMerchantReport = !isCustomer && effectiveType !== 'driver';
 
-  const notify = (
-    type: 'success' | 'error' | 'warning',
-    description: string
-  ) => notification[type]({ message: description, placement: 'topRight' });
+  const notify = (type: 'success' | 'error' | 'warning', description: string) => {
+    if (type === 'success') toast.success(description);
+    else if (type === 'warning') toast.warning(description);
+    else toast.error(description);
+  };
 
   useEffect(() => {
     document.title = 'Ерөнхий тайлан';
@@ -419,96 +417,90 @@ export default function ReportPage() {
     [reportData]
   );
 
-  const columns = useMemo<ColumnsType<ReportRow>>(() => {
-    const result: ColumnsType<ReportRow> = [
-      {
-        title: 'Огноо',
-        dataIndex: 'dateRange',
-        key: 'dateRange',
-        width: 190,
-      },
+  type ReportCol = {
+    key: string;
+    title: string;
+    align?: 'left' | 'right';
+    render: (row: ReportRow) => React.ReactNode;
+  };
+
+  const columns = useMemo<ReportCol[]>(() => {
+    const result: ReportCol[] = [
+      { key: 'dateRange', title: 'Огноо', render: (row) => row.dateRange },
     ];
     if (!isCustomer) {
       result.push({
-        title: effectiveType === 'driver' ? 'Жолооч' : 'Харилцагч',
-        dataIndex: 'name',
         key: 'name',
-        fixed: 'left',
-        width: 150,
-        render: (name: string) => <Text strong>{name}</Text>,
+        title: effectiveType === 'driver' ? 'Жолооч' : 'Харилцагч',
+        render: (row) => <span className="font-semibold">{row.name}</span>,
       });
     }
     if (isMerchantReport) {
       result.push({
-        title: 'Имэйл',
-        dataIndex: 'email',
         key: 'email',
-        width: 190,
-        render: (email?: string) =>
-          email ? email : <Text type="secondary">Имэйлгүй</Text>,
+        title: 'Имэйл',
+        render: (row) =>
+          row.email ? row.email : <span className="text-muted-foreground">Имэйлгүй</span>,
       });
     }
     if (effectiveType !== 'driver') {
       result.push({
-        title: 'Нийт хүргэлт',
-        dataIndex: 'totalDeliveries',
         key: 'totalDeliveries',
+        title: 'Нийт хүргэлт',
         align: 'right',
-        width: 115,
+        render: (row) => row.totalDeliveries,
       });
     }
     result.push(
       {
-        title: 'Хүргэсэн',
-        dataIndex: 'deliveredDeliveries',
         key: 'deliveredDeliveries',
+        title: 'Хүргэсэн',
         align: 'right',
-        width: 105,
+        render: (row) => row.deliveredDeliveries,
       },
       {
-        title: 'Буцаасан',
-        dataIndex: 'status5Deliveries',
         key: 'status5Deliveries',
+        title: 'Буцаасан',
         align: 'right',
-        width: 105,
+        render: (row) => row.status5Deliveries,
       },
       {
-        title: effectiveType === 'driver' ? 'Нийт хүргэлт' : 'Захиалга',
-        dataIndex: effectiveType === 'driver' ? 'totalDeliveries' : 'orderCount',
         key: effectiveType === 'driver' ? 'totalDeliveries' : 'orderCount',
+        title: effectiveType === 'driver' ? 'Нийт хүргэлт' : 'Захиалга',
         align: 'right',
-        width: 115,
+        render: (row) =>
+          effectiveType === 'driver' ? row.totalDeliveries : row.orderCount,
       },
       {
-        title: 'Нийт тооцоо',
-        dataIndex: 'totalPrice',
         key: 'totalPrice',
+        title: 'Нийт тооцоо',
         align: 'right',
-        width: 135,
-        render: (value: number) => money(value),
+        render: (row) => money(row.totalPrice),
       },
       {
-        title: 'Тооцоо',
-        dataIndex: 'salary',
         key: 'salary',
+        title: 'Тооцоо',
         align: 'right',
-        width: 125,
-        render: (value: number) => money(value),
+        render: (row) => money(row.salary),
       },
       {
-        title: 'Зөрүү',
         key: 'difference',
+        title: 'Зөрүү',
         align: 'right',
-        width: 130,
-        render: (_value: unknown, row: ReportRow) => {
+        render: (row) => {
           const difference = row.totalPrice - row.salary;
           return (
-            <Text strong type={difference < 0 ? 'danger' : 'success'}>
+            <span
+              className={cn(
+                'font-semibold tabular-nums',
+                difference < 0 ? 'text-destructive' : 'text-green-600 dark:text-green-400',
+              )}
+            >
               {money(difference)}
-            </Text>
+            </span>
           );
         },
-      }
+      },
     );
     return result;
   }, [effectiveType, isCustomer, isMerchantReport]);
@@ -655,162 +647,181 @@ export default function ReportPage() {
     }
   };
 
-  return (
-    <div style={{ paddingBottom: 32 }}>
-      <Flex justify="space-between" align="center" wrap="wrap" gap={12}>
-        <div>
-          <Title level={2} style={{ margin: 0 }}>
-            Ерөнхий тайлан
-          </Title>
-          <Text type="secondary">
-            Хүргэлт, буцаалт болон захиалгын нэгдсэн тооцоо
-          </Text>
-        </div>
-        <Tag color={effectiveType === 'driver' ? 'blue' : 'purple'}>
-          {typeOptions.find((item) => item.value === effectiveType)?.label}
-        </Tag>
-      </Flex>
+  const toggleMerchantRow = (merchantId: number | undefined, checked: boolean) => {
+    if (!merchantId) return;
+    setSelectedMerchantIds((prev) =>
+      checked ? [...prev, merchantId] : prev.filter((id) => id !== merchantId),
+    );
+  };
 
-      <Card size="small" style={{ marginTop: 20, marginBottom: 16 }}>
-        <Space wrap size={12}>
-          <RangePicker
-            value={dateRange}
-            onChange={(dates) => {
-              if (dates?.[0] && dates[1]) setDateRange([dates[0], dates[1]]);
-            }}
-            format="YYYY-MM-DD"
-            allowClear={false}
-          />
+  const dateStartYmd = dateRange[0].format('YYYY-MM-DD');
+  const dateEndYmd = dateRange[1].format('YYYY-MM-DD');
+
+  return (
+    <div className="space-y-4 pb-8">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-semibold">Ерөнхий тайлан</h1>
+          <p className="text-sm text-muted-foreground">
+            Хүргэлт, буцаалт болон захиалгын нэгдсэн тооцоо
+          </p>
+        </div>
+        <Badge
+          variant="secondary"
+          className={cn(
+            'font-normal',
+            effectiveType === 'driver'
+              ? 'border-blue-600/30 bg-blue-600/10 text-blue-700 dark:text-blue-300'
+              : 'border-purple-600/30 bg-purple-600/10 text-purple-700 dark:text-purple-300',
+          )}
+        >
+          {typeOptions.find((item) => item.value === effectiveType)?.label}
+        </Badge>
+      </div>
+
+      <div className={cn(cardClass, 'p-4')}>
+        <div className="flex flex-wrap items-center gap-2">
+          <MDatepicker value={dateStartYmd} onChange={(v) => setDateRange([dayjs(v), dateRange[1]])} />
+          <MDatepicker value={dateEndYmd} onChange={(v) => setDateRange([dateRange[0], dayjs(v)])} />
           {!isCustomer && (
-            <Select
+            <MSelect
+              className="w-[150px]"
               value={reportType}
-              onChange={setReportType}
-              options={typeOptions}
-              style={{ width: 150 }}
+              onValueChange={(v) => v && setReportType(v as ReportType)}
+              options={typeOptions.map((o) => ({ value: o.value, label: o.label }))}
             />
           )}
           {!isCustomer && (
-            <Select
-              showSearch
+            <MSelect
+              className="w-[210px]"
               allowClear
-              optionFilterProp="label"
-              value={selectedId}
-              onChange={(value) => setSelectedId(value ?? null)}
-              placeholder={
-                effectiveType === 'driver'
-                  ? 'Бүх жолооч'
-                  : 'Бүх харилцагч'
-              }
-              style={{ width: 210 }}
-              options={(effectiveType === 'driver' ? drivers : merchants).map(
-                (item) => ({
-                  value: item.id,
-                  label: item.username,
-                })
-              )}
+              value={selectedId != null ? String(selectedId) : null}
+              onValueChange={(v) => setSelectedId(v ? Number(v) : null)}
+              placeholder={effectiveType === 'driver' ? 'Бүх жолооч' : 'Бүх харилцагч'}
+              options={(effectiveType === 'driver' ? drivers : merchants).map((item) => ({
+                value: String(item.id),
+                label: item.username,
+              }))}
             />
           )}
-          <Button
-            type="primary"
-            icon={<SearchOutlined />}
-            loading={loading}
-            onClick={loadReportData}
-          >
+          <Button type="button" size="sm" disabled={loading} onClick={loadReportData}>
+            {loading ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : <Search className="mr-1 h-4 w-4" />}
             Хайх
           </Button>
           <Button
-            icon={<DownloadOutlined />}
+            type="button"
+            size="sm"
+            variant="outline"
             disabled={loading || reportData.length === 0}
             onClick={exportToExcel}
           >
+            <Download className="mr-1 h-4 w-4" />
             Excel татах
           </Button>
           {isMerchantReport && (
             <Button
-              icon={<MailOutlined />}
-              loading={sendingEmail}
-              disabled={selectedMerchantIds.length === 0 || loading}
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={selectedMerchantIds.length === 0 || loading || sendingEmail}
               onClick={sendEmails}
             >
+              {sendingEmail ? (
+                <Loader2 className="mr-1 h-4 w-4 animate-spin" />
+              ) : (
+                <Mail className="mr-1 h-4 w-4" />
+              )}
               Имэйл илгээх
             </Button>
           )}
-        </Space>
-      </Card>
+        </div>
+      </div>
 
-      <Flex gap={12} wrap="wrap" style={{ marginBottom: 16 }}>
-        <Card size="small" style={{ flex: '1 1 150px' }}>
-          <Statistic title="Нийт хүргэлт" value={totals.totalDeliveries} />
-        </Card>
-        <Card size="small" style={{ flex: '1 1 150px' }}>
-          <Statistic title="Хүргэсэн" value={totals.deliveredDeliveries} />
-        </Card>
-        <Card size="small" style={{ flex: '1 1 150px' }}>
-          <Statistic title="Буцаасан" value={totals.status5Deliveries} />
-        </Card>
-        <Card size="small" style={{ flex: '1 1 190px' }}>
-          <Statistic title="Нийт тооцоо" value={totals.totalPrice} suffix="₮" />
-        </Card>
-        <Card size="small" style={{ flex: '1 1 190px' }}>
-          <Statistic
-            title="Зөрүү"
-            value={totals.difference}
-            suffix="₮"
-            valueStyle={{ color: totals.difference < 0 ? '#cf1322' : '#389e0d' }}
-          />
-        </Card>
-      </Flex>
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+        {[
+          { title: 'Нийт хүргэлт', value: totals.totalDeliveries },
+          { title: 'Хүргэсэн', value: totals.deliveredDeliveries },
+          { title: 'Буцаасан', value: totals.status5Deliveries },
+          { title: 'Нийт тооцоо', value: `${money(totals.totalPrice)}` },
+          {
+            title: 'Зөрүү',
+            value: money(totals.difference),
+            className:
+              totals.difference < 0 ? 'text-destructive' : 'text-green-600 dark:text-green-400',
+          },
+        ].map((stat) => (
+          <div key={stat.title} className={cn(cardClass, 'p-4')}>
+            <p className="text-xs font-medium text-muted-foreground">{stat.title}</p>
+            <p className={cn('mt-2 text-2xl font-semibold tabular-nums', stat.className)}>{stat.value}</p>
+          </div>
+        ))}
+      </div>
 
       {isMerchantReport && selectedMerchantIds.length > 0 && (
-        <Text type="secondary" style={{ display: 'block', marginBottom: 8 }}>
-          {selectedMerchantIds.length} харилцагч сонгогдсон
-        </Text>
+        <p className="text-sm text-muted-foreground">{selectedMerchantIds.length} харилцагч сонгогдсон</p>
       )}
 
-      <Table<ReportRow>
-        bordered
-        size="small"
-        loading={loading}
-        columns={columns}
-        dataSource={reportData}
-        rowKey={(row) => row.merchantId ?? row.key}
-        pagination={false}
-        scroll={{ x: 'max-content' }}
-        locale={{ emptyText: 'Сонгосон нөхцөлд тайлан олдсонгүй' }}
-        rowSelection={
-          isMerchantReport
-            ? {
-                selectedRowKeys: selectedMerchantIds,
-                onChange: (keys) =>
-                  setSelectedMerchantIds(keys.map((key) => Number(key))),
-                getCheckboxProps: (row) => ({
-                  disabled: !row.merchantId,
-                }),
-              }
-            : undefined
-        }
-        summary={() =>
-          reportData.length > 0 ? (
-            <Table.Summary fixed>
-              <Table.Summary.Row
-                style={{ background: '#fafafa', fontWeight: 700 }}
-              >
-                {isMerchantReport && <Table.Summary.Cell index={0} />}
-                {columns.map((column, index) => (
-                  <Table.Summary.Cell
-                    key={String(column.key)}
-                    index={index + (isMerchantReport ? 1 : 0)}
-                    align={column.align}
-                  >
-                    {summaryValue(column.key)}
-                  </Table.Summary.Cell>
+      <div className={cn('overflow-x-auto', tableCardClass, loading && 'opacity-60')}>
+        <MTable>
+          <MTableHeader>
+            <MTableRow>
+              {isMerchantReport ? <MTableHead className="w-10" /> : null}
+              {columns.map((col) => (
+                <MTableHead key={col.key} className={col.align === 'right' ? 'text-right' : undefined}>
+                  {col.title}
+                </MTableHead>
+              ))}
+            </MTableRow>
+          </MTableHeader>
+          <MTableBody>
+            {reportData.length === 0 ? (
+              <MTableRow>
+                <MTableCell
+                  colSpan={columns.length + (isMerchantReport ? 1 : 0)}
+                  className="h-24 text-center text-muted-foreground"
+                >
+                  Сонгосон нөхцөлд тайлан олдсонгүй
+                </MTableCell>
+              </MTableRow>
+            ) : (
+              <>
+                {reportData.map((row) => (
+                  <MTableRow key={String(row.merchantId ?? row.key)}>
+                    {isMerchantReport ? (
+                      <MTableCell>
+                        <MCheckbox
+                          disabled={!row.merchantId}
+                          checked={row.merchantId ? selectedMerchantIds.includes(row.merchantId) : false}
+                          onCheckedChange={(c) => toggleMerchantRow(row.merchantId, c)}
+                        />
+                      </MTableCell>
+                    ) : null}
+                    {columns.map((col) => (
+                      <MTableCell
+                        key={col.key}
+                        className={col.align === 'right' ? 'text-right tabular-nums' : undefined}
+                      >
+                        {col.render(row)}
+                      </MTableCell>
+                    ))}
+                  </MTableRow>
                 ))}
-              </Table.Summary.Row>
-            </Table.Summary>
-          ) : null
-        }
-      />
-
+                <MTableRow className="bg-muted/40 font-semibold">
+                  {isMerchantReport ? <MTableCell /> : null}
+                  {columns.map((col) => (
+                    <MTableCell
+                      key={col.key}
+                      className={col.align === 'right' ? 'text-right tabular-nums' : undefined}
+                    >
+                      {summaryValue(col.key)}
+                    </MTableCell>
+                  ))}
+                </MTableRow>
+              </>
+            )}
+          </MTableBody>
+        </MTable>
+      </div>
     </div>
   );
 }

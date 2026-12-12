@@ -1,237 +1,271 @@
 'use client';
 
-import React, { useState, useMemo,useRef,useEffect } from 'react';
-import { Table, Button, Space, Input, Drawer, Form ,Tag} from 'antd';
-import type { ColumnsType } from 'antd/es/table';
-import { EditOutlined, DeleteOutlined } from '@ant-design/icons';
+import React, { useState, useEffect, useMemo } from 'react';
+import { toast } from 'sonner';
 import dayjs from 'dayjs';
-import isSameOrAfter from 'dayjs/plugin/isSameOrAfter';
-import isSameOrBefore from 'dayjs/plugin/isSameOrBefore';
+import { Badge } from '@/components/ui/badge';
+import { Label } from '@/components/ui/label';
+import {
+  AdminPage,
+  AdminToolbar,
+  AdminActionButton,
+  AdminSearchInput,
+  AdminInput,
+  AdminTable,
+  AdminTableActions,
+  AdminDrawer,
+  AdminPagination,
+} from '@/components/admin';
+import type { AdminTableColumn } from '@/components/admin/AdminTable';
 
-dayjs.extend(isSameOrAfter);
-dayjs.extend(isSameOrBefore);
-interface Region {
+interface DeliveryStatus {
   id: number;
-  name: string;
+  status: string;
+  color?: string;
+  createdAt: string;
 }
 
+const API = process.env.NEXT_PUBLIC_API_URL || '';
+const DEFAULT_STATUS_COLOR = '#14b8a6';
 
+function normalizeHexColor(value: string | undefined): string {
+  if (!value) return DEFAULT_STATUS_COLOR;
+  const trimmed = value.trim();
+  if (/^#[0-9A-Fa-f]{6}$/.test(trimmed)) return trimmed;
+  if (/^#[0-9A-Fa-f]{3}$/.test(trimmed)) {
+    const h = trimmed.slice(1);
+    return `#${h[0]}${h[0]}${h[1]}${h[1]}${h[2]}${h[2]}`;
+  }
+  return DEFAULT_STATUS_COLOR;
+}
 
-export default function DeliveryPage() {
-  const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
-  const [form] = Form.useForm();
+export default function StatusPage() {
   const [isDrawerVisible, setIsDrawerVisible] = useState(false);
-  const [regionData, setRegionData] = useState<Region[]>([]);
-  const [pagination, setPagination] = useState({ current: 1, pageSize: 10, total: 0 });
+  const [statusData, setStatusData] = useState<DeliveryStatus[]>([]);
+  const [search, setSearch] = useState('');
+  const [pagination, setPagination] = useState({ current: 1, pageSize: 10 });
+  const [editingId, setEditingId] = useState<number | null>(null);
+  const [formStatus, setFormStatus] = useState('');
+  const [formColor, setFormColor] = useState(DEFAULT_STATUS_COLOR);
 
-const columns: ColumnsType<Region> = [
-  {
-    title: 'Үүссэн огноо',
-    dataIndex: 'createdAt',
-    render: (text: string) => {
-      return dayjs(text).format('YYYY-MM-DD hh:mm A'); // Format the date here
-    },
-  },
-
-  {
-    title: 'Төлөв',
-    dataIndex: 'status',
-    key: 'status',
-    render: (_: any, record: any) => (
-      <Tag color={record.color}>
-        {record.status}
-      </Tag>
-    ),
-  }, {
-    title: 'Үйлдэл',
-    key: 'actions',
-    render: (_: any, record: Region) => (
-      <Space>
-        <Button
-          type="link"
-          icon={<EditOutlined />}
-          onClick={() => alert(`Edit ${record.name}`)}
-        >
-          Edit
-        </Button>
-        <Button
-          type="link"
-          danger
-          icon={<DeleteOutlined />}
-          onClick={() => handleDelete(record.id)}
-        >
-          Delete
-        </Button>
-      </Space>
-    ),
-  },
-];
-
-  const handleDelete = async (id: number) => {
+  const loadStatuses = async () => {
     try {
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/status/${id}`, {
-        method: "DELETE",
-      });
-  
-      if (response.ok) {
-        console.log("Deleted successfully");
-        const refreshed = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/status`);
-        const refreshedResult = await refreshed.json();
-        if (refreshedResult.success) {
-            setRegionData(refreshedResult.data);
-        }
-      } else {
-        console.error("Failed to delete");
+      const res = await fetch(`${API}/api/status`);
+      const result = await res.json();
+      if (result.success) {
+        setStatusData(result.data);
       }
     } catch (error) {
-      console.error("Error deleting:", error);
+      console.error('Error fetching statuses:', error);
+      toast.error('Төлөв ачааллахад алдаа гарлаа');
     }
   };
+
   useEffect(() => {
     document.title = 'Хүргэлтийн төлөв';
-    const fetchData = async () => {
-      try {
-     
-  
-        // Always fetch deliveries on page/size change
-        const deliveryRes = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/status`);
-        const deliveriesResult = await deliveryRes.json();
-  
-        if (deliveriesResult.success) {
-            setRegionData(deliveriesResult.data);
-          
-        }
-      } catch (error) {
-        console.error('Error fetching data:', error);
-      }
-    };
-  
-    fetchData();
-  }, [pagination.current, pagination.pageSize]);
-  
-  
-  
-  const rowSelection = {
-    selectedRowKeys,
-    onChange: (selectedKeys: React.Key[]) => {
-      setSelectedRowKeys(selectedKeys);
+    loadStatuses();
+  }, []);
+
+  const filteredData = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return statusData;
+    return statusData.filter((row) => row.status.toLowerCase().includes(q));
+  }, [statusData, search]);
+
+  const pageData = useMemo(() => {
+    const start = (pagination.current - 1) * pagination.pageSize;
+    return filteredData.slice(start, start + pagination.pageSize);
+  }, [filteredData, pagination]);
+
+  const columns: AdminTableColumn<DeliveryStatus>[] = [
+    {
+      key: 'createdAt',
+      title: 'Үүссэн огноо',
+      render: (row) => dayjs(row.createdAt).format('YYYY-MM-DD hh:mm A'),
     },
+    {
+      key: 'status',
+      title: 'Төлөв',
+      render: (row) => (
+        <Badge style={{ backgroundColor: row.color || undefined }} className="text-white border-0">
+          {row.status}
+        </Badge>
+      ),
+    },
+    {
+      key: 'color',
+      title: 'Өнгө',
+      render: (row) => {
+        const hex = normalizeHexColor(row.color);
+        return (
+          <div className="flex items-center gap-2">
+            <span
+              className="inline-block h-5 w-5 shrink-0 rounded border border-border"
+              style={{ backgroundColor: row.color || hex }}
+              title={row.color || hex}
+            />
+            <span className="font-mono text-xs text-muted-foreground">{row.color || hex}</span>
+          </div>
+        );
+      },
+    },
+    {
+      key: 'actions',
+      title: 'Үйлдэл',
+      className: 'w-[100px]',
+      render: (row) => (
+        <AdminTableActions
+          onEdit={() => openEditDrawer(row)}
+          onDelete={() => handleDelete(row.id)}
+        />
+      ),
+    },
+  ];
+
+  const handleDelete = async (id: number) => {
+    if (!window.confirm('Энэ төлөвийг устгах уу?')) return;
+    try {
+      const response = await fetch(`${API}/api/status/${id}`, { method: 'DELETE' });
+      if (response.ok) {
+        toast.success('Устгагдлаа');
+        await loadStatuses();
+      } else {
+        toast.error('Устгахад алдаа гарлаа');
+      }
+    } catch (error) {
+      console.error('Error deleting:', error);
+      toast.error('Устгахад алдаа гарлаа');
+    }
   };
 
-  const handleDeliveryButton = () => {
+  const openCreateDrawer = () => {
+    setEditingId(null);
+    setFormStatus('');
+    setFormColor(DEFAULT_STATUS_COLOR);
     setIsDrawerVisible(true);
   };
 
-  // Handle form submission (for example, you could save data here)
-  const handleOk = async () => {
+  const openEditDrawer = (row: DeliveryStatus) => {
+    setEditingId(row.id);
+    setFormStatus(row.status);
+    setFormColor(normalizeHexColor(row.color));
+    setIsDrawerVisible(true);
+  };
+
+  const handleSubmit = async () => {
+    if (!formStatus.trim()) {
+      toast.error('Төлөвийн нэр оруулна уу');
+      return;
+    }
     try {
-      const values = await form.validateFields();
-  
-      // Construct the request payload
       const payload = {
-        name: values.name,
+        status: formStatus.trim(),
+        color: normalizeHexColor(formColor),
       };
-  
-      // Send the POST request
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/region`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
+
+      const isEdit = editingId != null;
+      const url = isEdit ? `${API}/api/status/${editingId}` : `${API}/api/status`;
+      const response = await fetch(url, {
+        method: isEdit ? 'PATCH' : 'POST',
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
-  
+
       const result = await response.json();
-  
+
       if (result.success) {
-        // Optionally refresh the delivery list
-        const refreshed = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/region`);
-        const refreshedResult = await refreshed.json();
-        if (refreshedResult.success) {
-            setRegionData(refreshedResult.data);
-        }
-  
-        // Reset form and close drawer
-        form.resetFields();
-        setIsDrawerVisible(false);
+        toast.success(isEdit ? 'Төлөв шинэчлэгдлээ' : 'Төлөв үүсгэгдлээ');
+        await loadStatuses();
+        closeDrawer();
       } else {
-        console.error('Failed to create delivery:', result.message);
+        toast.error(
+          result.message ||
+            (isEdit ? 'Төлөв засахад алдаа гарлаа' : 'Төлөв үүсгэхэд алдаа гарлаа'),
+        );
       }
     } catch (err) {
       console.error('Validation or request error:', err);
+      toast.error('Хадгалахад алдаа гарлаа');
     }
   };
 
-
-  const handleCloseDrawer = () => {
+  const closeDrawer = () => {
     setIsDrawerVisible(false);
+    setEditingId(null);
+    setFormStatus('');
+    setFormColor(DEFAULT_STATUS_COLOR);
   };
 
   return (
-    <div style={{ paddingBottom: '100px' }}> {/* Adding padding to prevent overlap with fixed button */}
-      <h1 style={{ marginBottom: 24 }}>Төлөв</h1>
+    <AdminPage title="Төлөв">
+      <AdminToolbar
+        filters={
+          <AdminSearchInput
+            placeholder="Төлөвөөр хайх..."
+            value={search}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setPagination((p) => ({ ...p, current: 1 }));
+            }}
+          />
+        }
+        actions={
+          <AdminActionButton onClick={openCreateDrawer}>
+            + Төлөв үүсгэх
+          </AdminActionButton>
+        }
+      />
 
-      <Space style={{ marginBottom: 16 }} wrap>
-       
-         <Button
-          type="primary"
-          style={{ marginLeft: 'auto' }}
-          onClick={handleDeliveryButton}
-        >
-          + Төлөв үүсгэх
-        </Button>
-      </Space>
+      <AdminTable columns={columns} data={pageData} rowKey="id" compact />
 
-      <Table
-  rowSelection={rowSelection}
-  columns={columns}
-  dataSource={regionData}
-  rowKey="id"
-  pagination={{
-    position: ['topRight'], // 👈 This moves pagination to top-right
-    current: pagination.current,
-    pageSize: pagination.pageSize,
-    total: pagination.total,
-    showSizeChanger: true,
-    onChange: (page, pageSize) => {
-      setPagination((prev) => ({
-        ...prev,
-        current: page,
-        pageSize: pageSize,
-      }));
-    },
-  }}
-/>
+      <AdminPagination
+        current={pagination.current}
+        pageSize={pagination.pageSize}
+        total={filteredData.length}
+        onChange={(page, pageSize) => setPagination({ current: page, pageSize })}
+      />
 
-
- <Drawer
-        title="Төлөв үүсгэх"
-        placement="right"
-        visible={isDrawerVisible}
-        onClose={handleCloseDrawer}
-        width="400px"  // Adjust the width as needed
-        height="100%"  // Full height
-        bodyStyle={{ padding: '20px' }}
+      <AdminDrawer
+        title={editingId != null ? 'Төлөв засах' : 'Төлөв үүсгэх'}
+        description={editingId != null ? 'Төлөвийн нэр болон badge өнгө өөрчлөнө' : undefined}
+        open={isDrawerVisible}
+        onClose={closeDrawer}
+        onSubmit={handleSubmit}
+        submitText={editingId != null ? 'Хадгалах' : 'Үүсгэх'}
+        widthClass="sm:max-w-md"
       >
-        <Form form={form} layout="vertical">
-
-          <Form.Item
-            label="Төлөв"
-            name="name"
-            rules={[{ required: true, message: 'Please input the address!' }]}
-          >
-            <Input placeholder="Бүс оруулах" />
-          </Form.Item>
-        
-          <Form.Item>
-            <Button type="primary" onClick={handleOk} block>
-              Үүсгэх
-            </Button>
-          </Form.Item>
-        </Form>
-      </Drawer>
-      {/* Fixed Bottom Section */}
-      
-    </div>
+        <div className="space-y-4">
+          <div className="space-y-2">
+            <Label htmlFor="status-name">Төлөв</Label>
+            <AdminInput
+              id="status-name"
+              placeholder="Жишээ: Шинэ"
+              value={formStatus}
+              onChange={(e) => setFormStatus(e.target.value)}
+            />
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="status-color">Өнгө (Badge)</Label>
+            <div className="flex flex-wrap items-center gap-3">
+              <input
+                id="status-color"
+                type="color"
+                value={normalizeHexColor(formColor)}
+                onChange={(e) => setFormColor(e.target.value)}
+                className="h-10 w-14 cursor-pointer rounded-md border border-input bg-card p-0.5"
+                aria-label="Төлөвийн өнгө сонгох"
+              />
+              <span className="font-mono text-sm text-muted-foreground">{normalizeHexColor(formColor)}</span>
+              <Badge
+                style={{ backgroundColor: normalizeHexColor(formColor) }}
+                className="border-0 text-white"
+              >
+                {formStatus.trim() || 'Урьдчилан харах'}
+              </Badge>
+            </div>
+          </div>
+        </div>
+      </AdminDrawer>
+    </AdminPage>
   );
 }
