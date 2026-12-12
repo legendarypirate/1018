@@ -614,7 +614,7 @@ exports.getItemsByDeliveryId = async (req, res) => {
         {
           model: db.goods,
           as: 'good',            // matches alias in belongsTo association
-          attributes: ['name', ],  // choose fields you want
+          attributes: ['id', 'name', 'image_url'],
         }
       ],
     });
@@ -1017,7 +1017,7 @@ exports.findAll = async (req, res) => {
                   {
                     model: Good,
                     as: "good",
-                    attributes: ["name"],
+                    attributes: ["id", "name", "image_url"],
                   },
                 ],
               },
@@ -1324,7 +1324,7 @@ exports.update = async (req, res) => {
         {
           model: DeliveryItem,
           as: "items",
-          include: [{ model: Good, as: "good", attributes: ["name"] }],
+          include: [{ model: Good, as: "good", attributes: ["id", "name", "image_url"] }],
         },
       ],
     });

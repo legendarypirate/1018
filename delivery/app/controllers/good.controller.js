@@ -1,3 +1,6 @@
+const fs = require("fs");
+const path = require("path");
+const cloudinary = require("../config/cloudinary");
 const db = require("../models");
 const Good = db.goods;
 const Op = db.Sequelize.Op;
@@ -654,6 +657,12 @@ exports.update = async (req, res) => {
     updateData.name = name;
   }
 
+  if (req.body.image_url !== undefined) {
+    const raw = req.body.image_url;
+    updateData.image_url =
+      raw === null || raw === "" || raw === false ? null : String(raw).trim();
+  }
+
   if (Object.keys(updateData).length === 0) {
     return res.status(400).json({
       success: false,
@@ -804,6 +813,212 @@ exports.delete = (req, res) => {
 };
 
 // Delete all Tutorials from the database.
+const DEFAULT_IMPORT_WARE_NAME = "1018";
+
+exports.uploadImage = async (req, res) => {
+  const id = parseInt(req.params.id, 10);
+  const { image } = req.body;
+
+  if (Number.isNaN(id)) {
+    return res.status(400).json({ success: false, message: "Invalid good id" });
+  }
+  if (!image || typeof image !== "string") {
+    return res.status(400).json({ success: false, message: "No base64 image provided" });
+  }
+
+  let tempPath;
+  try {
+    const good = await Good.findByPk(id);
+    if (!good) {
+      return res.status(404).json({ success: false, message: "Бараа олдсонгүй" });
+    }
+
+    const role = Number(req.user?.role ?? req.user?.role_id);
+    const userId = Number(req.user?.id ?? req.user?.user_id);
+    if (role === 2) {
+      if (!Number.isFinite(userId) || Number(good.merchant_id) !== userId) {
+        return res.status(403).json({
+          success: false,
+          message: "Энэ барааг засах эрхгүй байна",
+        });
+      }
+    }
+
+    const base64 = image.includes(",") ? image.split(",")[1] : image;
+    const buffer = Buffer.from(base64, "base64");
+    const tmpDir = path.join(__dirname, "../../tmp");
+    if (!fs.existsSync(tmpDir)) fs.mkdirSync(tmpDir, { recursive: true });
+    tempPath = path.join(tmpDir, `good-${id}-${Date.now()}.jpg`);
+    fs.writeFileSync(tempPath, buffer);
+
+    const result = await cloudinary.uploader.upload(tempPath, {
+      folder: "goods",
+      transformation: [
+        { width: 800, height: 800, crop: "limit" },
+        { quality: "auto" },
+        { fetch_format: "auto" },
+      ],
+    });
+
+    good.image_url = result.secure_url;
+    await good.save();
+
+    const data = await findGoodWithRelations(good.id);
+    return res.status(200).json({
+      success: true,
+      message: "Зураг хадгалагдлаа",
+      image_url: result.secure_url,
+      data,
+    });
+  } catch (err) {
+    console.error("[good.uploadImage] error:", err.message);
+    return res.status(500).json({
+      success: false,
+      message: err.message || "Зураг байршуулахад алдаа гарлаа",
+    });
+  } finally {
+    if (tempPath && fs.existsSync(tempPath)) {
+      try {
+        fs.unlinkSync(tempPath);
+      } catch (_) {
+        /* ignore */
+      }
+    }
+  }
+};
+
+exports.importExcelGoods = async (req, res) => {
+  const items = req.body.goods ?? req.body.items;
+  const rawMerchantId = req.body.merchant_id ?? req.user?.merchant_id ?? req.user?.id;
+
+  if (!Array.isArray(items) || items.length === 0) {
+    return res.status(400).json({
+      success: false,
+      message: "Импортлох өгөгдөл хоосон байна.",
+      errors: ["Импортлох мөр олдсонгүй"],
+    });
+  }
+
+  const merchantId = parseInt(rawMerchantId, 10);
+  if (Number.isNaN(merchantId)) {
+    return res.status(400).json({
+      success: false,
+      message: "Дэлгүүрийн мэдээлэл буруу байна",
+      errors: ["Дэлгүүрийн мэдээлэл буруу байна"],
+    });
+  }
+
+  try {
+    const ware = await Ware.findOne({
+      where: {
+        [Op.and]: [
+          db.sequelize.where(
+            db.sequelize.fn("lower", db.sequelize.fn("trim", db.sequelize.col("name"))),
+            DEFAULT_IMPORT_WARE_NAME.toLowerCase(),
+          ),
+        ],
+      },
+    });
+    if (!ware) {
+      return res.status(400).json({
+        success: false,
+        message: `Агуулах "${DEFAULT_IMPORT_WARE_NAME}" олдсонгүй`,
+        errors: [`Агуулах "${DEFAULT_IMPORT_WARE_NAME}" олдсонгүй`],
+      });
+    }
+
+    const errors = [];
+    const prepared = [];
+    const seenInFile = new Map();
+
+    for (let i = 0; i < items.length; i++) {
+      const row = items[i] || {};
+      const excelRow = i + 2;
+      const name = normalizeGoodName(row.name ?? row.good_name ?? row.goodName);
+      const price = Number(row.price);
+      const stock = Number(row.stock);
+
+      if (!name) {
+        errors.push(`${excelRow}-р мөр: Барааны нэр хоосон`);
+        continue;
+      }
+      if (Number.isNaN(price) || price < 0) {
+        errors.push(`${excelRow}-р мөр (“${name}”): Үнэ буруу`);
+        continue;
+      }
+      if (Number.isNaN(stock) || stock < 0 || !Number.isInteger(stock)) {
+        errors.push(`${excelRow}-р мөр (“${name}”): Үлдэгдэл буруу (бүхэл тоо)`);
+        continue;
+      }
+
+      const key = name.toLowerCase();
+      if (seenInFile.has(key)) {
+        errors.push(
+          `Ижил нэр файлд давтагдсан — "${seenInFile.get(key)}" ба "${name}"`,
+        );
+        continue;
+      }
+      seenInFile.set(key, name);
+
+      const existing = await findGoodByMerchantAndName(merchantId, name);
+      if (existing) {
+        errors.push(`Ижил нэртэй бараа аль хэдийн бүртгэгдсэн — "${existing.name}"`);
+        continue;
+      }
+
+      prepared.push({
+        name,
+        price,
+        stock,
+        ware_id: ware.id,
+        merchant_id: merchantId,
+        in_delivery: 0,
+        delivered: 0,
+      });
+    }
+
+    if (errors.length > 0) {
+      return res.status(400).json({
+        success: false,
+        message: `Импорт амжилтгүй (${errors.length} алдаа)`,
+        errors,
+      });
+    }
+
+    const t = await db.sequelize.transaction();
+    try {
+      const created = await Good.bulkCreate(prepared, { transaction: t });
+      await t.commit();
+
+      const ids = created.map((g) => g.id);
+      const data = await Good.findAll({
+        where: { id: ids },
+        include: [
+          { model: User, as: "merchant", attributes: ["id", "username"] },
+          { model: Ware, as: "ware", attributes: ["id", "name"] },
+        ],
+        order: [["name", "ASC"]],
+      });
+
+      return res.status(200).json({
+        success: true,
+        inserted: data.length,
+        data,
+      });
+    } catch (err) {
+      await t.rollback();
+      throw err;
+    }
+  } catch (err) {
+    console.error("[good.importExcelGoods] error:", err.message);
+    return res.status(500).json({
+      success: false,
+      message: err.message || "Бараа импортлоход алдаа гарлаа",
+      errors: [err.message || "Бараа импортлоход алдаа гарлаа"],
+    });
+  }
+};
+
 exports.deleteAll = (req, res) => {
   category.destroy({
     where: {},

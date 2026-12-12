@@ -10,6 +10,9 @@ module.exports = app => {
 
     router.get("/sales-report", good.getSalesReport);
 
+    router.post("/import", good.importExcelGoods);
+
+    router.post("/:id/image", good.uploadImage);
     router.patch("/:id/stock", good.updateStock);
     router.get("/:id/history", good.getHistory);
     router.get("/:id/deliveries", good.getDeliveriesByStockType);

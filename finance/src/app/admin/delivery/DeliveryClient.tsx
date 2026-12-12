@@ -1908,9 +1908,9 @@ const handleExcelImport = (e: React.ChangeEvent<HTMLInputElement>) => {
               <div className="space-y-3 rounded-lg border border-[color:var(--table-row-line)] bg-muted/10 p-4">
                 <p className="text-xs font-medium text-muted-foreground">Агуулахын бараа</p>
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-12 sm:items-end">
-                  <div className="sm:col-span-5">
+                  <div className="sm:col-span-8">
                     <MSelect
-                      triggerClassName="h-9 text-sm"
+                      triggerClassName="h-9 w-full text-sm"
                       placeholder="Бараа сонгох"
                       value={selectedProduct}
                       onValueChange={setSelectedProduct}
@@ -1927,7 +1927,7 @@ const handleExcelImport = (e: React.ChangeEvent<HTMLInputElement>) => {
                       placeholder="Тоо"
                     />
                   </div>
-                  <div className="sm:col-span-3">
+                  <div className="sm:col-span-2">
                     <MInput
                       type="number"
                       className="h-9 text-sm"
@@ -2485,9 +2485,9 @@ const handleExcelImport = (e: React.ChangeEvent<HTMLInputElement>) => {
             <div className="space-y-3 rounded-lg border border-[color:var(--table-row-line)] bg-muted/10 p-4">
               <p className="text-xs font-medium text-muted-foreground">Бараа (олон мөр)</p>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-12 sm:items-end">
-                  <div className="sm:col-span-7">
+                  <div className="sm:col-span-8">
                     <MSelect
-                      triggerClassName="h-9 text-sm"
+                      triggerClassName="h-9 w-full text-sm"
                       placeholder="Бараа сонгох"
                       value={editSelectedProduct}
                       onValueChange={setEditSelectedProduct}
@@ -2495,7 +2495,7 @@ const handleExcelImport = (e: React.ChangeEvent<HTMLInputElement>) => {
                       options={editProducts.map((p) => ({ value: p.id, label: p.name }))}
                     />
                   </div>
-                  <div className="sm:col-span-3">
+                  <div className="sm:col-span-2">
                     <MInput
                       type="number"
                       className="h-9 text-sm"

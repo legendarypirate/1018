@@ -5,6 +5,7 @@ export interface Good {
   delivered: number;
   name: string;
   price: number;
+  image_url?: string | null;
   merchant_id: number;
   ware_id: number;
   createdAt: string;

@@ -53,6 +53,42 @@ export async function createGood(payload: CreateGoodPayload): Promise<Good> {
   throw new Error(result.message || 'Бараа үүсгэхэд алдаа гарлаа');
 }
 
+async function readFileAsBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = reader.result as string;
+      const base64 = result.includes(',') ? result.split(',')[1] : result;
+      resolve(base64);
+    };
+    reader.onerror = () => reject(new Error('Файл уншихад алдаа гарлаа'));
+    reader.readAsDataURL(file);
+  });
+}
+
+export async function uploadGoodImage(id: number, file: File): Promise<Good> {
+  const image = await readFileAsBase64(file);
+  const response = await fetch(`${API_URL}/api/good/${id}/image`, {
+    method: 'POST',
+    headers: getAuthHeaders(),
+    body: JSON.stringify({ image }),
+  });
+  const result = await response.json();
+  if (result.success) return result.data as Good;
+  throw new Error(result.message || 'Зураг байршуулахад алдаа гарлаа');
+}
+
+export async function clearGoodImage(id: number): Promise<Good> {
+  const response = await fetch(`${API_URL}/api/good/${id}`, {
+    method: 'PATCH',
+    headers: getAuthHeaders(),
+    body: JSON.stringify({ image_url: null }),
+  });
+  const result = await response.json();
+  if (result.success) return result.data as Good;
+  throw new Error(result.message || 'Зураг устгахад алдаа гарлаа');
+}
+
 export async function updateGoodPrice(id: number, price: number): Promise<Good> {
   const response = await fetch(`${API_URL}/api/good/${id}`, {
     method: 'PATCH',
@@ -127,6 +163,30 @@ export async function fetchGoodSalesReport(
     return { data: result.data || [], meta: result.meta };
   }
   throw new Error(result.message || 'Барааны тайлан ачааллахад алдаа гарлаа');
+}
+
+export interface GoodImportPayload {
+  name: string;
+  price: number;
+  stock: number;
+}
+
+export async function importGoodsBulk(
+  merchantId: number,
+  goods: GoodImportPayload[],
+): Promise<{ inserted: number; data: Good[] }> {
+  const response = await fetch(`${API_URL}/api/good/import`, {
+    method: 'POST',
+    headers: getAuthHeaders(),
+    body: JSON.stringify({ merchant_id: merchantId, goods }),
+  });
+  const result = await response.json();
+  if (result.success) {
+    return { inserted: result.inserted ?? goods.length, data: result.data || [] };
+  }
+  const err = new Error(result.message || 'Бараа импортлоход алдаа гарлаа') as Error & { errors?: string[] };
+  if (Array.isArray(result.errors)) err.errors = result.errors;
+  throw err;
 }
 
 export async function fetchGoodDeliveries(goodId: number, type: GoodStockBucket): Promise<GoodDeliveriesResponse> {

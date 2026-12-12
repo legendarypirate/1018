@@ -27,7 +27,11 @@ module.exports = (sequelize, Sequelize) => {
         allowNull: false,
         defaultValue: 0,
       },
-     
+      image_url: {
+        type: Sequelize.STRING(512),
+        allowNull: true,
+        defaultValue: null,
+      },
     });
   
     return Good;

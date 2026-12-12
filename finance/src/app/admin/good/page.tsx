@@ -1,8 +1,10 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { BarChart3, DollarSign } from 'lucide-react';
+import * as XLSX from 'xlsx';
+import { BarChart3, DollarSign, ImageIcon } from 'lucide-react';
+import { ExportButton, ImportButton } from '@/components/custom/MButtons';
 import GoodSalesReportDrawer from './components/GoodSalesReportDrawer';
 import { Good, GoodStockBucket, Ware } from './types/good';
 import {
@@ -13,7 +15,15 @@ import {
   deleteGood,
   updateGoodPrice,
   updateStock,
+  importGoodsBulk,
+  uploadGoodImage,
+  clearGoodImage,
 } from './services/good.service';
+import { readXlsxFirstSheetAoa } from '../delivery/excelRead';
+import {
+  findDuplicateNamesInFile,
+  sheetRowsToGoodImports,
+} from './goodExcelImportUtils';
 import GoodHistoryDrawer from './components/GoodHistoryDrawer';
 import GoodDeliveriesDrawer from './components/GoodDeliveriesDrawer';
 import { Button } from '@/components/ui/button';
@@ -69,6 +79,18 @@ export default function GoodPage() {
   const [salesReportOpen, setSalesReportOpen] = useState(false);
 
   const [pagination, setPagination] = useState({ current: 1, pageSize: 100 });
+  const [permissions, setPermissions] = useState<string[]>([]);
+  const [importErrorList, setImportErrorList] = useState<string[]>([]);
+  const [importErrorOpen, setImportErrorOpen] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const goodImageInputRef = useRef<HTMLInputElement>(null);
+
+  const [imageOpen, setImageOpen] = useState(false);
+  const [imageUploading, setImageUploading] = useState(false);
+  const [imagePreview, setImagePreview] = useState<string | null>(null);
+
+  const hasPermission = (perm: string) => permissions.includes(perm);
 
   const loadData = async () => {
     setLoading(true);
@@ -92,6 +114,14 @@ export default function GoodPage() {
   useEffect(() => {
     document.title = 'Агуулахын бараа';
     loadData();
+    if (typeof window !== 'undefined') {
+      try {
+        const stored = window.localStorage.getItem('permissions');
+        setPermissions(stored ? JSON.parse(stored) : []);
+      } catch {
+        setPermissions([]);
+      }
+    }
   }, []);
 
   useEffect(() => {
@@ -127,6 +157,54 @@ export default function GoodPage() {
     setSelectedGood(good);
     setPriceValue(String(Number(good.price) || 0));
     setPriceOpen(true);
+  };
+
+  const openImage = (good: Good) => {
+    setSelectedGood(good);
+    setImagePreview(good.image_url ?? null);
+    setImageOpen(true);
+  };
+
+  const replaceGoodInList = (updated: Good) => {
+    setGoods((prev) => prev.map((g) => (g.id === updated.id ? { ...g, ...updated } : g)));
+  };
+
+  const handleGoodImageFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !selectedGood) return;
+    if (!file.type.startsWith('image/')) {
+      toast.error('Зөвхөн зураг файл сонгоно уу');
+      return;
+    }
+    setImageUploading(true);
+    try {
+      const updated = await uploadGoodImage(selectedGood.id, file);
+      replaceGoodInList(updated);
+      setSelectedGood(updated);
+      setImagePreview(updated.image_url ?? null);
+      toast.success('Зураг Cloudinary-д хадгалагдлаа');
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : 'Зураг байршуулахад алдаа гарлаа');
+    } finally {
+      setImageUploading(false);
+      if (goodImageInputRef.current) goodImageInputRef.current.value = '';
+    }
+  };
+
+  const handleRemoveGoodImage = async () => {
+    if (!selectedGood) return;
+    setImageUploading(true);
+    try {
+      const updated = await clearGoodImage(selectedGood.id);
+      replaceGoodInList(updated);
+      setSelectedGood(updated);
+      setImagePreview(null);
+      toast.success('Зураг устгагдлаа');
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : 'Алдаа гарлаа');
+    } finally {
+      setImageUploading(false);
+    }
   };
 
   const openDeliveries = (good: Good, type: GoodStockBucket) => {
@@ -216,6 +294,74 @@ export default function GoodPage() {
     }
   };
 
+  const downloadGoodImportTemplate = () => {
+    const wb = XLSX.utils.book_new();
+    const ws = XLSX.utils.aoa_to_sheet([
+      ['Барааны нэр', 'Үнэ', 'Үлдэгдэл'],
+      ['Жишээ бараа', 10000, 5],
+    ]);
+    ws['!cols'] = [{ wch: 28 }, { wch: 12 }, { wch: 10 }];
+    XLSX.utils.book_append_sheet(wb, ws, 'Бараа');
+    XLSX.writeFile(wb, 'good_import_template.xlsx');
+  };
+
+  const processGoodImportFile = async (file: File) => {
+    if (!merchantId) {
+      toast.error('Дэлгүүр тодорхойгүй');
+      return;
+    }
+    setImporting(true);
+    try {
+      const aoa = await readXlsxFirstSheetAoa(file);
+      const { rows, errors: parseErrors } = sheetRowsToGoodImports(aoa);
+      const fileDupes = findDuplicateNamesInFile(rows);
+      const errors = [...parseErrors];
+      for (const name of fileDupes) {
+        errors.push(`Ижил нэр файлд давтагдсан — "${name}"`);
+      }
+
+      if (rows.length === 0 && errors.length === 0) {
+        toast.error('Импортлох мөр олдсонгүй');
+        return;
+      }
+      if (errors.length > 0) {
+        setImportErrorList(errors);
+        setImportErrorOpen(true);
+        toast.error(`Импорт амжилтгүй (${errors.length} алдаа)`);
+        return;
+      }
+
+      const result = await importGoodsBulk(merchantId, rows);
+      setGoods((prev) => {
+        const byId = new Map(prev.map((g) => [g.id, g]));
+        for (const g of result.data) byId.set(g.id, g);
+        return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name, 'mn'));
+      });
+      toast.success(`${result.inserted} бараа амжилттай импортлогдлоо (агуулах: 1018)`);
+    } catch (err: unknown) {
+      const e = err as Error & { errors?: string[] };
+      if (Array.isArray(e.errors) && e.errors.length > 0) {
+        setImportErrorList(e.errors);
+        setImportErrorOpen(true);
+        toast.error(e.message);
+      } else {
+        toast.error(e.message || 'Импорт хийхэд алдаа гарлаа');
+      }
+    } finally {
+      setImporting(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
+
+  const handleGoodExcelImport = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file && /\.xlsx?$/i.test(file.name)) {
+      void processGoodImportFile(file);
+    } else if (file) {
+      toast.error('Зөвхөн .xlsx файл сонгоно уу');
+    }
+  };
+
   const handlePriceSave = async () => {
     if (!selectedGood) return;
     const price = Number(priceValue);
@@ -255,13 +401,33 @@ export default function GoodPage() {
     },
     { key: 'name', title: 'Барааны нэр', dataIndex: 'name' },
     {
+      key: 'image',
+      title: 'Зураг',
+      className: 'w-[72px]',
+      render: (row) => (
+        <button
+          type="button"
+          onClick={() => openImage(row)}
+          className="flex h-10 w-10 items-center justify-center overflow-hidden rounded-md border border-border bg-muted/40 transition hover:ring-2 hover:ring-ring"
+          title="Зураг тохируулах"
+        >
+          {row.image_url ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={row.image_url} alt="" className="h-full w-full object-cover" />
+          ) : (
+            <ImageIcon className="h-4 w-4 text-muted-foreground" />
+          )}
+        </button>
+      ),
+    },
+    {
       key: 'price',
       title: 'Үнэ',
       render: (row) => (
         <Button
           type="button"
           variant="link"
-          className="h-auto p-0 gap-1"
+          className="h-auto p-0 gap-1 font-medium text-foreground"
           onClick={() => openPrice(row)}
         >
           <DollarSign className="h-4 w-4" />
@@ -307,6 +473,22 @@ export default function GoodPage() {
         }
         actions={
           <>
+            {(hasPermission('good:excel_import_good') || hasPermission('good:create_good')) && (
+              <>
+                <ImportButton
+                  type="button"
+                  text="Импорт"
+                  tooltip={false}
+                  disabled={importing}
+                  onClick={() => fileInputRef.current?.click()}
+                />
+                <ExportButton
+                  text="Template"
+                  tooltip={false}
+                  onClick={downloadGoodImportTemplate}
+                />
+              </>
+            )}
             <Button type="button" variant="outline" onClick={() => setSalesReportOpen(true)}>
               <BarChart3 className="h-4 w-4 mr-2" />
               Барааны тайлан
@@ -316,7 +498,15 @@ export default function GoodPage() {
         }
       />
 
-      <AdminTable rowKey="id" loading={loading} columns={columns} data={pageData} compact />
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".xlsx,.xls"
+        className="hidden"
+        onChange={handleGoodExcelImport}
+      />
+
+      <AdminTable rowKey="id" loading={loading || importing} columns={columns} data={pageData} compact />
 
       <AdminPagination
         current={pagination.current}
@@ -417,6 +607,65 @@ export default function GoodPage() {
         </DialogContent>
       </Dialog>
 
+      <input
+        ref={goodImageInputRef}
+        type="file"
+        accept="image/jpeg,image/png,image/webp,image/gif"
+        className="hidden"
+        onChange={(e) => void handleGoodImageFile(e)}
+      />
+
+      <Dialog
+        open={imageOpen}
+        onOpenChange={(open) => {
+          if (!open) {
+            setImageOpen(false);
+            setImagePreview(null);
+          }
+        }}
+      >
+        <DialogContent className="sm:max-w-sm">
+          <DialogHeader>
+            <DialogTitle>Барааны зураг</DialogTitle>
+          </DialogHeader>
+          <p className="text-sm text-foreground">
+            <strong>{selectedGood?.name}</strong>
+          </p>
+          <div className="flex flex-col items-center gap-3 py-2">
+            <div className="flex h-40 w-40 items-center justify-center overflow-hidden rounded-lg border border-border bg-muted/30">
+              {imagePreview ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={imagePreview} alt="" className="h-full w-full object-cover" />
+              ) : (
+                <span className="px-2 text-center text-xs text-muted-foreground">Зураг байхгүй</span>
+              )}
+            </div>
+            <p className="text-center text-xs text-muted-foreground">
+              Нэг зураг (Cloudinary). Импортолсон бараанд анхдагч зураггүй.
+            </p>
+          </div>
+          <DialogFooter className="flex-col gap-2 sm:flex-row">
+            {imagePreview ? (
+              <Button
+                type="button"
+                variant="outline"
+                disabled={imageUploading}
+                onClick={() => void handleRemoveGoodImage()}
+              >
+                Зураг устгах
+              </Button>
+            ) : null}
+            <Button
+              type="button"
+              disabled={imageUploading}
+              onClick={() => goodImageInputRef.current?.click()}
+            >
+              {imageUploading ? 'Хадгалж байна…' : imagePreview ? 'Солих' : 'Зураг нэмэх'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       <Dialog open={priceOpen} onOpenChange={(open) => !open && setPriceOpen(false)}>
         <DialogContent>
           <DialogHeader>
@@ -441,6 +690,28 @@ export default function GoodPage() {
             </Button>
             <Button type="button" onClick={() => void handlePriceSave()}>
               Хадгалах
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={importErrorOpen} onOpenChange={(open) => !open && setImportErrorOpen(false)}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Импортын алдаа</DialogTitle>
+          </DialogHeader>
+          <p className="text-sm text-foreground">
+            Дараах алдаануудыг зассны дараа дахин импорт хийнэ үү. Ижил нэртэй бараа системд эсвэл файлд
+            аль хэдийн байвал импорт хийхгүй.
+          </p>
+          <ul className="max-h-80 list-disc space-y-1 overflow-auto pl-5 text-sm text-foreground">
+            {importErrorList.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+          <DialogFooter>
+            <Button type="button" onClick={() => setImportErrorOpen(false)}>
+              Ойлголоо
             </Button>
           </DialogFooter>
         </DialogContent>

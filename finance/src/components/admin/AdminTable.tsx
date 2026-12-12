@@ -53,7 +53,7 @@ export default function AdminTable<T extends object>({
         loading && 'opacity-60',
       )}
     >
-      <table className="w-full caption-bottom text-sm">
+      <table className="w-full caption-bottom text-sm text-foreground">
         <TableHeader className="bg-[color:var(--table-header-bg)]">
           <TableRow className="border-[color:var(--table-row-line)] hover:bg-transparent">
             {columns.map((col) => (
