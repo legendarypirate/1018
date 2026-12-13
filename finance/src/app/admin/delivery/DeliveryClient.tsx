@@ -277,6 +277,44 @@ interface ProductItem {
   price: number; // нэмэгдсэн
 }
 
+function itemsToProductLines(items: Item[]): ProductItem[] {
+  return items
+    .filter((it) => it.good_id != null)
+    .map((it) => ({
+      productId: String(it.good_id),
+      productName: it.good?.name ?? `#${it.good_id}`,
+      quantity: it.quantity,
+      price: 0,
+    }));
+}
+
+/** Legacy deliveries only have `goods` + `number` columns (shown in table, not in delivery_items). */
+function legacyGoodsProductLine(record: Delivery): ProductItem[] {
+  const goods = (record.goods ?? '').trim();
+  if (!goods || goods === '—' || goods.toLowerCase() === 'no goods') return [];
+  const qty = parseInt(String(record.number ?? ''), 10);
+  return [
+    {
+      productId: '',
+      productName: goods,
+      quantity: Number.isFinite(qty) && qty > 0 ? qty : 1,
+      price: 0,
+    },
+  ];
+}
+
+function resolveEditLineItems(record: Delivery, expanded?: Item[] | null): ProductItem[] {
+  if (record.items?.length) {
+    const fromRecord = itemsToProductLines(record.items);
+    if (fromRecord.length) return fromRecord;
+  }
+  if (expanded?.length) {
+    const fromExpanded = itemsToProductLines(expanded);
+    if (fromExpanded.length) return fromExpanded;
+  }
+  return legacyGoodsProductLine(record);
+}
+
 type DeliveryFormFields = {
   phone: string;
   address: string;
@@ -411,31 +449,22 @@ const [districtFilter, setDistrictFilter] = useState<number | null>(null);
       merchantId: record.merchant_id ? String(record.merchant_id) : '',
     });
 
-    let lineItems: ProductItem[] = [];
-    if (record.items && record.items.length > 0) {
-      lineItems = record.items.map((it) => ({
-        productId: String(it.good_id),
-        productName: it.good?.name ?? `#${it.good_id}`,
-        quantity: it.quantity,
-        price: 0,
-      }));
-    } else {
+    let lineItems = resolveEditLineItems(record, expandedItems[record.id]);
+    if (lineItems.length === 0) {
       try {
         const res = await fetch(
           `${process.env.NEXT_PUBLIC_API_URL}/api/delivery/${record.id}/items`,
         );
         const json = await res.json();
-        if (json.success && Array.isArray(json.data)) {
-          lineItems = json.data.map((it: Item) => ({
-            productId: String(it.good_id),
-            productName: it.good?.name ?? `#${it.good_id}`,
-            quantity: it.quantity,
-            price: 0,
-          }));
+        if (json.success && Array.isArray(json.data) && json.data.length > 0) {
+          lineItems = itemsToProductLines(json.data as Item[]);
         }
       } catch {
         /* items fetch is best-effort */
       }
+    }
+    if (lineItems.length === 0) {
+      lineItems = legacyGoodsProductLine(record);
     }
     setEditProductList(lineItems);
     setEditSelectedProduct(null);
@@ -516,10 +545,15 @@ const [districtFilter, setDistrictFilter] = useState<number | null>(null);
         comment: editFields.comment,
         dist_id: distId,
         is_rural: distId === 7,
-        items: editProductList.map((item) => ({
-          good_id: Number(item.productId),
-          quantity: item.quantity,
-        })),
+        items: editProductList
+          .filter((item) => {
+            const id = Number(item.productId);
+            return Number.isFinite(id) && id > 0;
+          })
+          .map((item) => ({
+            good_id: Number(item.productId),
+            quantity: item.quantity,
+          })),
       };
 
       const response = await fetch(
@@ -2604,12 +2638,17 @@ const handleExcelImport = (e: React.ChangeEvent<HTMLInputElement>) => {
                 ) : (
                   editProductList.map((item, index) => (
                     <li
-                      key={`${item.productId}-${index}`}
+                      key={`${item.productId || 'legacy'}-${index}`}
                       className="flex items-center justify-between gap-2 px-3 py-2"
                     >
                       <span>
                         <span className="font-medium text-foreground">{item.productName}</span>
                         <span className="text-muted-foreground"> · {item.quantity} ш</span>
+                        {!item.productId ? (
+                          <span className="ml-1 text-xs text-amber-600">
+                            (хуучин бичлэг)
+                          </span>
+                        ) : null}
                       </span>
                       <Button
                         type="button"
