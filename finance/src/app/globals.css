@@ -122,16 +122,19 @@ optgroup {
 
 .delivery-table-compact th,
 .delivery-table-compact td {
-  padding: 2px 8px !important;
-  font-size: 12px;
+  padding: 0.25rem 0.5rem !important;
+  font-size: 0.9375rem;
+  line-height: 1.35;
+  color: hsl(var(--foreground));
   vertical-align: middle;
 }
 
 .admin-shadcn-table-compact th,
 .admin-shadcn-table-compact td {
-  padding: 2px 8px !important;
-  font-size: 12px;
-  line-height: 1.3;
+  padding: 0.25rem 0.5rem !important;
+  font-size: 0.9375rem;
+  line-height: 1.35;
+  color: hsl(var(--foreground));
   vertical-align: middle;
 }
 
@@ -153,8 +156,30 @@ optgroup {
   font-weight: 600;
 }
 
+/* Shared readable admin tables (good, delivery MTable, AdminTable, etc.) */
+.admin-good-page,
+.admin-content {
+  --admin-table-type: 0.9375rem;
+}
+
+.admin-content .m-table {
+  font-size: var(--admin-table-type);
+  line-height: 1.35;
+}
+
+.admin-content .admin-shadcn-table-standard table {
+  font-size: var(--admin-table-type);
+  line-height: 1.35;
+}
+
+.admin-content .admin-shadcn-table-standard th,
+.admin-content .admin-shadcn-table-standard td {
+  padding-top: 0.25rem !important;
+  padding-bottom: 0.25rem !important;
+}
+
 .admin-good-page {
-  --admin-good-type: 0.9375rem;
+  --admin-good-type: var(--admin-table-type);
 }
 
 .admin-good-page h1 {

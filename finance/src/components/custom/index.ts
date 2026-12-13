@@ -6,4 +6,5 @@ export * from './MFields';
 export * from './MButtons';
 export * from './MDatepicker';
 export * from './MFilters';
+export * from './MSearchableSelect';
 export * from './MTabs';

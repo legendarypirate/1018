@@ -39,18 +39,18 @@ export function TableFooter({
         className,
       )}
     >
-      <div className="flex flex-col items-center justify-between gap-2 text-sm text-muted-foreground md:flex-row">
+      <div className="flex flex-col items-center justify-between gap-2 text-sm font-medium text-foreground md:flex-row">
         <div>
           Бүгд {total} мэдээлэл, {page}-р хуудас / нийт {pages} хуудас
         </div>
         <div className="flex items-center gap-2">
           <Select value={String(pageSize)} onValueChange={(v) => onPageSizeChange(Number(v))}>
-            <SelectTrigger className="h-8 w-[70px] cursor-pointer text-xs">
+            <SelectTrigger className="h-8 w-[72px] cursor-pointer text-sm">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
               {pageSizeOptions.map((s) => (
-                <SelectItem key={s} value={String(s)} className="text-xs">
+                <SelectItem key={s} value={String(s)} className="text-sm">
                   {s}
                 </SelectItem>
               ))}
@@ -59,16 +59,16 @@ export function TableFooter({
           <div className="flex items-center gap-1">
             <button
               type="button"
-              className="rounded-md px-2 py-1 text-xs hover:bg-muted disabled:opacity-40"
+              className="rounded-md px-2 py-1 text-sm hover:bg-muted disabled:opacity-40"
               disabled={page <= 1}
               onClick={() => onPageChange(page - 1)}
             >
               Өмнөх
             </button>
-            <span className="min-w-[2rem] text-center text-xs tabular-nums">{page}</span>
+            <span className="min-w-[2rem] text-center text-sm tabular-nums">{page}</span>
             <button
               type="button"
-              className="rounded-md px-2 py-1 text-xs hover:bg-muted disabled:opacity-40"
+              className="rounded-md px-2 py-1 text-sm hover:bg-muted disabled:opacity-40"
               disabled={page >= pages}
               onClick={() => onPageChange(page + 1)}
             >

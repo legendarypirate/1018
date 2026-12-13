@@ -214,7 +214,7 @@ export default function WarehousePage() {
         }
       />
 
-      <AdminTable columns={columns} data={pageData} rowKey="id" loading={loading} compact />
+      <AdminTable columns={columns} data={pageData} rowKey="id" loading={loading} />
 
       <AdminPagination
         current={pagination.current}

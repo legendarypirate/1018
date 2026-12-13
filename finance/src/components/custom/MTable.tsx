@@ -9,7 +9,7 @@ const rowLine = 'border-[color:var(--table-row-line)]';
 
 /** Shared admin table header cell (MTable + SortHead). */
 export const mTableHeadClass =
-  'bg-[color:var(--table-header-bg)] px-2 py-1.5 text-left align-middle text-xs font-semibold whitespace-nowrap text-muted-foreground';
+  'bg-[color:var(--table-header-bg)] px-2 py-1 text-left align-middle text-sm font-semibold whitespace-nowrap text-foreground';
 
 function MTable({ className, ...props }: React.ComponentProps<'table'>) {
   return (
@@ -17,7 +17,7 @@ function MTable({ className, ...props }: React.ComponentProps<'table'>) {
       <table
         data-slot="table"
         className={cn(
-          'm-table w-full border-collapse caption-bottom text-sm [&_td]:align-middle [&_th]:align-middle',
+          'm-table w-full border-collapse caption-bottom text-[0.9375rem] leading-snug text-foreground [&_td]:align-middle [&_th]:align-middle',
           className,
         )}
         {...props}
@@ -94,7 +94,7 @@ function MTableCell({ className, ...props }: React.ComponentProps<'td'>) {
     <td
       data-slot="table-cell"
       className={cn(
-        'px-2 py-1 align-middle text-sm leading-snug text-muted-foreground',
+        'px-2 py-0.5 align-middle text-[length:inherit] font-medium leading-snug text-foreground',
         'has-[role=checkbox]:pr-0 [&_[role=checkbox]]:translate-y-0',
         className,
       )}

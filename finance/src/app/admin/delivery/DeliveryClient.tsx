@@ -19,6 +19,7 @@ import {
   MCheckbox,
   MInput,
   MSelect,
+  MSearchableSelect,
   MFilters,
   type FilterField,
   MTable,
@@ -270,7 +271,7 @@ export default function DeliveryPage() {
   const [deliveryData, setDeliveryData] = useState<Delivery[]>([]);
   const [drivers, setDrivers] = useState<{ id: number; username: string }[]>([]);
   const [selectedDriverId, setSelectedDriverId] = useState<number | null>(null);
-  const [pagination, setPagination] = useState({ current: 1, pageSize: 10, total: 0 });
+  const [pagination, setPagination] = useState({ current: 1, pageSize: 100, total: 0 });
   const [pullFromWarehouse, setPullFromWarehouse] = useState(true);
   const [productList, setProductList] = useState<ProductItem[]>([]);
   const [selectedProduct, setSelectedProduct] = useState<string | null>(null);
@@ -429,7 +430,7 @@ const [districtFilter, setDistrictFilter] = useState<number | null>(null);
       toast.warning('Бараа болон тоо оруулна уу');
       return;
     }
-    const productObj = editProducts.find((p) => p.id === editSelectedProduct);
+    const productObj = editProducts.find((p) => String(p.id) === String(editSelectedProduct));
     if (!productObj) {
       toast.error('Сонгосон бараа олдсонгүй!');
       return;
@@ -1149,7 +1150,7 @@ const handleDistrictFilterChange = (value: number | null) => {
       return;
     }
   
-    const productObj = products.find(p => p.id === selectedProduct);
+    const productObj = products.find((p) => String(p.id) === String(selectedProduct));
   
     if (productObj) {
       setProductList(prev => {
@@ -1696,7 +1697,7 @@ const handleExcelImport = (e: React.ChangeEvent<HTMLInputElement>) => {
                       </MTableCell>
                     ) : null}
                     {record.itemIndex === 0 ? (
-                      <MTableCell rowSpan={record.itemCount} className="align-middle text-xs text-muted-foreground whitespace-normal">
+                      <MTableCell rowSpan={record.itemCount} className="align-middle whitespace-normal font-normal">
                         {record.delivery.address}
                       </MTableCell>
                     ) : null}
@@ -1718,7 +1719,7 @@ const handleExcelImport = (e: React.ChangeEvent<HTMLInputElement>) => {
                       </MTableCell>
                     ) : null}
                     {showStaffColumns && record.itemIndex === 0 ? (
-                      <MTableCell rowSpan={record.itemCount} className="align-middle text-xs">
+                      <MTableCell rowSpan={record.itemCount} className="align-middle font-normal">
                         <span
                           title={record.delivery.driver_comment || ''}
                           className={
@@ -1774,7 +1775,7 @@ const handleExcelImport = (e: React.ChangeEvent<HTMLInputElement>) => {
             page={pagination.current}
             totalPages={totalPages}
             pageSize={pagination.pageSize}
-            pageSizeOptions={[10, 50, 100, 1000]}
+            pageSizeOptions={[100, 200, 300, 500]}
             onPageSizeChange={(pageSize) =>
               setPagination((prev) => ({ ...prev, current: 1, pageSize }))
             }
@@ -1944,12 +1945,13 @@ const handleExcelImport = (e: React.ChangeEvent<HTMLInputElement>) => {
                 <p className="text-xs font-medium text-muted-foreground">Агуулахын бараа</p>
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-12 sm:items-end">
                   <div className="sm:col-span-8">
-                    <MSelect
+                    <MSearchableSelect
                       triggerClassName="h-9 w-full text-sm"
                       placeholder="Бараа сонгох"
+                      searchPlaceholder="Бараа хайх…"
                       value={selectedProduct}
                       onValueChange={setSelectedProduct}
-                      options={products.map((p) => ({ value: p.id, label: p.name }))}
+                      options={products.map((p) => ({ value: String(p.id), label: p.name }))}
                     />
                   </div>
                   <div className="sm:col-span-2">
@@ -2521,13 +2523,14 @@ const handleExcelImport = (e: React.ChangeEvent<HTMLInputElement>) => {
               <p className="text-xs font-medium text-muted-foreground">Бараа (олон мөр)</p>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-12 sm:items-end">
                   <div className="sm:col-span-8">
-                    <MSelect
+                    <MSearchableSelect
                       triggerClassName="h-9 w-full text-sm"
                       placeholder="Бараа сонгох"
+                      searchPlaceholder="Бараа хайх…"
                       value={editSelectedProduct}
                       onValueChange={setEditSelectedProduct}
                       disabled={editProducts.length === 0}
-                      options={editProducts.map((p) => ({ value: p.id, label: p.name }))}
+                      options={editProducts.map((p) => ({ value: String(p.id), label: p.name }))}
                     />
                   </div>
                   <div className="sm:col-span-2">

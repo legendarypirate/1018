@@ -74,7 +74,11 @@ export function MSearchableSelect({
           <ChevronDown className="ml-1 h-3.5 w-3.5 shrink-0 opacity-60" />
         </Button>
       </PopoverTrigger>
-      <PopoverContent className="w-[var(--radix-popover-trigger-width)] p-2" align="start">
+      <PopoverContent
+        className="z-[200] w-[var(--radix-popover-trigger-width)] min-w-[16rem] p-2"
+        align="start"
+        onOpenAutoFocus={(e) => e.preventDefault()}
+      >
         <Input
           value={query}
           onChange={(e) => setQuery(e.target.value)}
@@ -82,7 +86,7 @@ export function MSearchableSelect({
           className={cn(mFieldTriggerClass, 'mb-2 h-8')}
           autoFocus
         />
-        <ul className="max-h-56 overflow-auto rounded-md border border-border text-xs">
+        <ul className="max-h-64 overflow-auto rounded-md border border-border text-sm">
           {allowClear ? (
             <li>
               <button

@@ -45,7 +45,7 @@ export default function AdminPagination({
           ))}
         </SelectContent>
       </Select>
-      <span className="text-sm text-muted-foreground">
+      <span className="text-sm font-medium text-foreground">
         {safePage} / {totalPages} · Нийт {total}
       </span>
       <Button

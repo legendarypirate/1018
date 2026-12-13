@@ -150,7 +150,7 @@ export default function RegionPage() {
         }
       />
 
-      <AdminTable columns={columns} data={pageData} rowKey="id" compact />
+      <AdminTable columns={columns} data={pageData} rowKey="id" />
 
       <AdminPagination
         current={pagination.current}
