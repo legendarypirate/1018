@@ -601,7 +601,7 @@ export default function DeliveryPage() {
           disabled={loadingOptions}
           options={driverOptions.map((o) => ({ value: o.id, label: o.username }))}
         />
-        <Button type="button" size="sm" disabled={loading} onClick={loadReportData}>
+        <Button type="button" size="sm" disabled={loading} onClick={() => void loadReportData()}>
           {loading ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : null}
           Хайх
         </Button>
