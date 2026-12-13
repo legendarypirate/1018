@@ -5,6 +5,7 @@ const Delivery = db.deliveries;
 const DeliveryItem = db.delivery_items;
 const Op = db.Sequelize.Op;
 const deliveryStock = require("./deliveryStock.service");
+const { summaryFromNamedLines } = require("../utils/deliveryGoodsSummary");
 
 /** Excel import always creates deliveries as status 1 (Шинэ). */
 const IMPORT_DELIVERY_STATUS = 1;
@@ -272,6 +273,19 @@ async function commitImport(prepared, { generateDeliveryId, transaction: t }) {
           deliveryStatus: row.status,
         },
         t,
+      );
+    }
+
+    const sum = summaryFromNamedLines(
+      row.items.map((line) => ({
+        name: line.goodName || line.good?.name,
+        quantity: line.quantity,
+      })),
+    );
+    if (sum.goods) {
+      await delivery.update(
+        { goods: sum.goods, number: sum.number },
+        { transaction: t },
       );
     }
 

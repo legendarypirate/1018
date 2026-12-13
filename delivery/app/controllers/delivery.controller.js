@@ -14,6 +14,10 @@ const {
   districtIdsFromSearchText,
   distIdWhereClause,
 } = require("../utils/deliveryDistricts");
+const {
+  summaryFromNamedLines,
+  enrichDeliveryPlain,
+} = require("../utils/deliveryGoodsSummary");
 
 exports.upload = async (req, res) => {
   try {
@@ -555,10 +559,14 @@ exports.create = async (req, res) => {
 
       await DeliveryItem.bulkCreate(itemsToInsert, { transaction: t });
 
+      const namedLines = [];
       for (const item of validItems) {
         const quantity = item.quantity || 1;
         const good = await db.goods.findByPk(item.good_id, { transaction: t });
         if (!good) continue;
+        if (good.name) {
+          namedLines.push({ name: good.name, quantity });
+        }
 
         const stockAfter = good.stock - quantity;
         const inDeliveryAfter = (good.in_delivery || 0) + quantity;
@@ -585,6 +593,14 @@ exports.create = async (req, res) => {
             deliveryStatus: Number(delivery.status) || 1,
           },
           t,
+        );
+      }
+
+      if (namedLines.length > 0) {
+        const sum = summaryFromNamedLines(namedLines);
+        await delivery.update(
+          { goods: sum.goods, number: sum.number },
+          { transaction: t },
         );
       }
     }
@@ -1226,9 +1242,10 @@ exports.findOne = async (req, res) => {
     });
 
     if (delivery) {
+      const plain = enrichDeliveryPlain(delivery.get({ plain: true }));
       res.json({
         success: true,
-        data: delivery
+        data: plain,
       });
     } else {
       res.status(404).json({ success: false, message: 'Delivery not found' });

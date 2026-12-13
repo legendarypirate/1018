@@ -16,6 +16,12 @@ const cloudinary = require('cloudinary').v2; // Make sure cloudinary is configur
 const { DRIVER_FEE_PER_DELIVERY } = require("../constants/delivery");
 const { TIMEZONE, ubDayRange, ubTodayRange, toDateKey, isYmd } = require("../utils/timezone");
 const { notifyAdmins, statusLabel } = require("../services/fcm.service");
+const {
+  deliveriesToPlainWithGoodsSummary,
+} = require("../utils/deliveryGoodsSummary");
+const { buildDeliveryListIncludes } = require("../utils/deliveryListIncludes");
+
+const deliveryListInclude = buildDeliveryListIncludes(db);
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: {
@@ -48,30 +54,33 @@ async function notifyDriverStatusChange(delivery, statusId) {
 }
 
 
-exports.findDriverDeliveriesWithStatus = (req, res) => {
+exports.findDriverDeliveriesWithStatus = async (req, res) => {
   const driverId = req.params.id;
 
-  Delivery.findAll({
+  try {
+    const data = await Delivery.findAll({
       where: {
-          driver_id: driverId,
-          status: 2
+        driver_id: driverId,
+        status: 2,
+        is_deleted: false,
       },
       order: [
-        ['dist_id', 'ASC'],
-        ['id', 'ASC'],
+        ["dist_id", "ASC"],
+        ["id", "ASC"],
       ],
-  })
-  .then(data => {
-      res.send({
-          success: true,
-          data: data
-      });
-  })
-  .catch(err => {
-      res.status(500).send({
-          message: err.message || "Some error occurred while retrieving deliveries."
-      });
-  });
+      include: deliveryListInclude,
+    });
+
+    res.send({
+      success: true,
+      data: deliveriesToPlainWithGoodsSummary(data),
+    });
+  } catch (err) {
+    res.status(500).send({
+      message:
+        err.message || "Some error occurred while retrieving deliveries.",
+    });
+  }
 };
 
 exports.findWithStatus = async (req, res) => {
@@ -97,22 +106,12 @@ exports.findWithStatus = async (req, res) => {
           [Op.lte]: end,
         }
       },
-      include: [
-        {
-          model: User,
-          as: 'merchant',
-          attributes: ['username']
-        }
-      ],
-      logging: (sql, timing) => {
-        console.log("Executed SQL:", sql);
-        if (timing) console.log("Execution time:", timing, "ms");
-      }
+      include: deliveryListInclude,
     });
 
     res.send({
       success: true,
-      data
+      data: deliveriesToPlainWithGoodsSummary(data),
     });
 
   } catch (err) {
@@ -124,7 +123,7 @@ exports.findWithStatus = async (req, res) => {
   }
 };
 
-exports.findDeliveryDone = (req, res) => {
+exports.findDeliveryDone = async (req, res) => {
   const driverId = req.params.id;
   const { startDate, endDate } = req.query;
 
@@ -138,25 +137,27 @@ exports.findDeliveryDone = (req, res) => {
     status: { [Op.in]: [3, 4, 5] },
     is_deleted: false,
     delivered_at: {
-      [Op.between]: [range.start, range.end]
-    }
+      [Op.between]: [range.start, range.end],
+    },
   };
 
-  Delivery.findAll({
-    where: whereClause,
-    order: [['delivered_at', 'DESC']],
-  })
-    .then(data => {
-      res.send({
-        success: true,
-        data: data
-      });
-    })
-    .catch(err => {
-      res.status(500).send({
-        message: err.message || "Some error occurred while retrieving deliveries."
-      });
+  try {
+    const data = await Delivery.findAll({
+      where: whereClause,
+      order: [["delivered_at", "DESC"]],
+      include: deliveryListInclude,
     });
+
+    res.send({
+      success: true,
+      data: deliveriesToPlainWithGoodsSummary(data),
+    });
+  } catch (err) {
+    res.status(500).send({
+      message:
+        err.message || "Some error occurred while retrieving deliveries.",
+    });
+  }
 };
 
 
@@ -187,8 +188,14 @@ exports.findMerchantDelivery = (req, res) => {
       },
     },
     order: [["id", "DESC"]],
+    include: deliveryListInclude,
   })
-    .then((data) => res.send({ success: true, data }))
+    .then((data) =>
+      res.send({
+        success: true,
+        data: deliveriesToPlainWithGoodsSummary(data),
+      }),
+    )
     .catch((err) =>
       res
         .status(500)
@@ -635,7 +642,7 @@ exports.completeDelivery = async (req, res) => {
     }
   };
 
-exports.findWithStatusCustomer = (req, res) => {
+exports.findWithStatusCustomer = async (req, res) => {
   const merchantId = parseInt(req.params.id, 10);
   const status = parseInt(req.params.status, 10);
 
@@ -645,28 +652,29 @@ exports.findWithStatusCustomer = (req, res) => {
 
   const { start, end } = ubTodayRange();
 
-  Delivery.findAll({
-    where: {
-      merchant_id: merchantId,
-      status: status,
-      is_deleted: false,
-      createdAt: {
-        [Op.between]: [start, end]
-      }
-    }
-  })
-  .then(data => {
+  try {
+    const data = await Delivery.findAll({
+      where: {
+        merchant_id: merchantId,
+        status: status,
+        is_deleted: false,
+        createdAt: {
+          [Op.between]: [start, end],
+        },
+      },
+      include: deliveryListInclude,
+    });
+
     res.send({
       success: true,
-      data: data
+      data: deliveriesToPlainWithGoodsSummary(data),
     });
-  })
-  .catch(err => {
+  } catch (err) {
     res.status(500).send({
       success: false,
-      message: err.message || "Some error occurred while retrieving deliveries."
+      message: err.message || "Some error occurred while retrieving deliveries.",
     });
-  });
+  }
 };
 
 exports.updateStatus = async (req, res) => {
