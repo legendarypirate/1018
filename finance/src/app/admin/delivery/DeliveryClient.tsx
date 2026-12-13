@@ -326,8 +326,39 @@ type DeliveryFormFields = {
   merchantId: string;
 };
 
-/** Цуцалсан (4), буцаасан (5) — агуулах руу буцаах хүлээгдэж буй */
-const GOODS_NOT_RETURNED_STATUS_IDS = [4, 5];
+/** Fallback if /api/status has not loaded yet */
+const GOODS_NOT_RETURNED_STATUS_IDS_FALLBACK = [4, 5];
+
+function resolveGoodsNotReturnedStatusIds(
+  statusList: { id: number; status: string }[],
+): number[] {
+  const ids = statusList
+    .filter((s) => /^(цуцалсан|буцаасан)$/iu.test(String(s.status || '').trim()))
+    .map((s) => s.id);
+  return ids.length > 0 ? ids : GOODS_NOT_RETURNED_STATUS_IDS_FALLBACK;
+}
+
+function appendDeliveryListFilters(
+  url: string,
+  opts: {
+    isMerchant: boolean;
+    merchantId?: number;
+    driverFilter: number | null;
+    districtFilter: number | null;
+  },
+): string {
+  let next = url;
+  if (opts.isMerchant && opts.merchantId) {
+    next += `&merchant_id=${opts.merchantId}`;
+  }
+  if (opts.driverFilter) {
+    next += `&driver_id=${opts.driverFilter}`;
+  }
+  if (opts.districtFilter) {
+    next += `&dist_id=${opts.districtFilter}`;
+  }
+  return next;
+}
 
 const emptyDeliveryForm = (): DeliveryFormFields => ({
   phone: '',
@@ -882,24 +913,30 @@ const handleDistrictFilterChange = (value: number | null) => {
     let cancelled = false;
     const loadCount = async () => {
       try {
-        let url = `${process.env.NEXT_PUBLIC_API_URL}/api/delivery?page=1&limit=1&status_ids=${GOODS_NOT_RETURNED_STATUS_IDS.join(',')}&is_good_back=false`;
-        if (isMerchant && user.id) {
-          url += `&merchant_id=${user.id}`;
-        }
+        let url = `${process.env.NEXT_PUBLIC_API_URL}/api/delivery?page=1&limit=1&pending_goods_return=true`;
+        url = appendDeliveryListFilters(url, {
+          isMerchant,
+          merchantId: user.id,
+          driverFilter,
+          districtFilter,
+        });
         const res = await fetch(url);
         const json = await res.json();
         if (!cancelled && json.success) {
           setGoodsNotTakenCount(json.pagination?.total ?? 0);
+        } else if (!cancelled) {
+          setGoodsNotTakenCount(0);
         }
       } catch (error) {
         console.error('Error fetching goods-not-taken count:', error);
+        if (!cancelled) setGoodsNotTakenCount(0);
       }
     };
     loadCount();
     return () => {
       cancelled = true;
     };
-  }, [user, isMerchant, refreshKey]);
+  }, [user, isMerchant, refreshKey, driverFilter, districtFilter]);
 
   const handleDelete = () => {
     const selectedDeliveries = deliveryData.filter(item => selectedRowKeys.includes(item.id));
@@ -1022,16 +1059,11 @@ const handleDistrictFilterChange = (value: number | null) => {
         }
 
         const ignoreDates = Boolean(searchFilter.trim()) || goodsNotTakenFilter;
-        const statusIdsForQuery = goodsNotTakenFilter
-          ? GOODS_NOT_RETURNED_STATUS_IDS
-          : selectedStatuses;
-
-        if (statusIdsForQuery.length > 0) {
-          url += `&status_ids=${statusIdsForQuery.join(',')}`;
-        }
 
         if (goodsNotTakenFilter) {
-          url += '&is_good_back=false';
+          url += '&pending_goods_return=true';
+        } else if (selectedStatuses.length > 0) {
+          url += `&status_ids=${selectedStatuses.join(',')}`;
         }
   
         if (!ignoreDates && dateRange[0] && dateRange[1]) {
@@ -1504,10 +1536,15 @@ const handleExcelImport = (e: React.ChangeEvent<HTMLInputElement>) => {
     () => deliveryData.filter((d) => selectedRowKeys.includes(d.id)),
     [deliveryData, selectedRowKeys],
   );
+  const goodsNotReturnedStatusIds = useMemo(
+    () => resolveGoodsNotReturnedStatusIds(statusList),
+    [statusList],
+  );
+
   const canToggleGoodBack =
     selectedDeliveriesForActions.length > 0 &&
     selectedDeliveriesForActions.every((d) =>
-      GOODS_NOT_RETURNED_STATUS_IDS.includes(Number(d.status)),
+      goodsNotReturnedStatusIds.includes(Number(d.status)),
     );
   const allSelectedGoodBack =
     canToggleGoodBack &&
@@ -1659,7 +1696,19 @@ const handleExcelImport = (e: React.ChangeEvent<HTMLInputElement>) => {
                 goodsNotTakenFilter && 'bg-amber-600 text-white hover:bg-amber-700',
               )}
               onClick={() => {
-                setGoodsNotTakenFilter((prev) => !prev);
+                setGoodsNotTakenFilter((prev) => {
+                  const next = !prev;
+                  if (next) {
+                    setDriverFilter(null);
+                    setDistrictFilter(null);
+                    setFilterDraft((d) => ({
+                      ...d,
+                      driverId: null,
+                      districtId: null,
+                    }));
+                  }
+                  return next;
+                });
                 setPagination((p) => ({ ...p, current: 1 }));
               }}
             >

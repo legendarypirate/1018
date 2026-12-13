@@ -18,6 +18,7 @@ const {
   summaryFromNamedLines,
   enrichDeliveryPlain,
 } = require("../utils/deliveryGoodsSummary");
+const { pendingGoodsReturnStatusIds } = require("../utils/pendingGoodsReturn");
 
 exports.upload = async (req, res) => {
   try {
@@ -887,7 +888,7 @@ exports.toggleGoodBack = async (req, res) => {
       });
     }
 
-    const eligibleStatuses = deliveryStock.RESTORE_STOCK_STATUSES;
+    const eligibleStatuses = await pendingGoodsReturnStatusIds(db);
     const notEligible = deliveries.filter(
       (d) => !eligibleStatuses.includes(Number(d.status)),
     );
@@ -942,6 +943,9 @@ exports.findAll = async (req, res) => {
     const driverId = req.query.driver_id;
     const distId = req.query.dist_id;
     const is_good_back = req.query.is_good_back;
+    const pendingGoodsReturn =
+      req.query.pending_goods_return === "true" ||
+      req.query.pending_goods_return === true;
 
     const where = {
       is_deleted: { [Op.not]: true },
@@ -952,7 +956,15 @@ exports.findAll = async (req, res) => {
       where.merchant_id = merchantId;
     }
 
-    if (statusIds.length > 0) {
+    if (pendingGoodsReturn) {
+      const pendingStatusIds = await pendingGoodsReturnStatusIds(db);
+      where.status = {
+        [Op.in]: pendingStatusIds.length > 0 ? pendingStatusIds : [-1],
+      };
+      andParts.push({
+        [Op.or]: [{ is_good_back: false }, { is_good_back: null }],
+      });
+    } else if (statusIds.length > 0) {
       where.status = { [Op.in]: statusIds };
     }
 
@@ -995,7 +1007,7 @@ exports.findAll = async (req, res) => {
       andParts.push({ [Op.or]: orConditions });
     }
 
-    if (is_good_back !== undefined) {
+    if (!pendingGoodsReturn && is_good_back !== undefined) {
       if (is_good_back === "false" || is_good_back === false) {
         andParts.push({ [Op.or]: [{ is_good_back: false }, { is_good_back: null }] });
       } else if (is_good_back === "true" || is_good_back === true) {
@@ -1015,16 +1027,14 @@ exports.findAll = async (req, res) => {
     }
 
     let order = [["id", "DESC"]];
-    if (is_good_back === "false" || is_good_back === false) {
+    if (
+      pendingGoodsReturn ||
+      is_good_back === "false" ||
+      is_good_back === false
+    ) {
       order = [
-        [
-          db.sequelize.fn(
-            "COALESCE",
-            db.sequelize.col("deliveries.delivered_at"),
-            db.sequelize.col("deliveries.updatedAt"),
-          ),
-          "DESC",
-        ],
+        ["delivered_at", "DESC"],
+        ["updatedAt", "DESC"],
         ["id", "DESC"],
       ];
     }
