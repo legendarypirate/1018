@@ -1,10 +1,10 @@
 @import "tailwindcss";
 
 :root {
-  --neon-green: #21cda8;
-  --neon-green-dim: #00c7a3;
-  --neon-border: rgba(33, 205, 168, 0.22);
-  --neon-glow-sm: 0 0 12px rgba(33, 205, 168, 0.28);
+  --neon-green: #0dcc9a;
+  --neon-green-dim: #00b888;
+  --neon-border: rgba(0, 184, 136, 0.42);
+  --neon-glow-sm: 0 0 14px rgba(0, 184, 136, 0.35);
   --table-row-line: hsl(0 0% 91%);
   --table-header-bg: hsl(0 0% 96%);
   --background: 0 0% 98%;
@@ -30,10 +30,10 @@
 }
 
 .dark {
-  --neon-green: #21cda8;
-  --neon-green-dim: #00c7a3;
-  --neon-border: rgba(33, 205, 168, 0.2);
-  --neon-glow-sm: 0 0 12px rgba(33, 205, 168, 0.28);
+  --neon-green: #12e0ad;
+  --neon-green-dim: #0dcc9a;
+  --neon-border: rgba(18, 224, 173, 0.38);
+  --neon-glow-sm: 0 0 14px rgba(18, 224, 173, 0.32);
   --table-row-line: hsl(0 0% 100% / 0.08);
   --table-header-bg: hsl(0 0% 17%);
 

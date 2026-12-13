@@ -536,16 +536,14 @@ const [districtFilter, setDistrictFilter] = useState<number | null>(null);
   const [fetched, setFetched] = useState(false); // prevent re-fetch
   const [driverFilter, setDriverFilter] = useState<number | null>(null);
 
-  const [phoneFilter, setPhoneFilter] = useState('');
+  const [searchFilter, setSearchFilter] = useState('');
   const [filterDraft, setFilterDraft] = useState({
-    phone: '',
+    search: '',
     driverId: null as string | null,
     startDate: '',
     endDate: '',
     districtId: null as string | null,
-    tableSearch: '',
   });
-  const [tableSearch, setTableSearch] = useState('');
   const [listTab, setListTab] = useState('list');
   const handleIsPaidChange = (checked: boolean) => {
     setIsPaid(checked);
@@ -931,11 +929,11 @@ const handleDistrictFilterChange = (value: number | null) => {
         }
 
 
-        if(phoneFilter) {
-          url += `&phone=${phoneFilter}`;
+        if (searchFilter.trim()) {
+          url += `&q=${encodeURIComponent(searchFilter.trim())}`;
         }
 
-        const ignoreDates = Boolean(phoneFilter?.trim()) || goodsNotTakenFilter;
+        const ignoreDates = Boolean(searchFilter.trim()) || goodsNotTakenFilter;
         const statusIdsForQuery = goodsNotTakenFilter ? [4] : selectedStatuses;
 
         if (statusIdsForQuery.length > 0) {
@@ -973,7 +971,7 @@ const handleDistrictFilterChange = (value: number | null) => {
     };
   
     fetchAllData();
-  }, [pagination.current, pagination.pageSize, selectedStatuses, phoneFilter, dateRange, selectedMerchantId, driverFilter, districtFilter, refreshKey, statusIdsParam, goodsNotTakenFilter]);
+  }, [pagination.current, pagination.pageSize, selectedStatuses, searchFilter, dateRange, selectedMerchantId, driverFilter, districtFilter, refreshKey, statusIdsParam, goodsNotTakenFilter]);
   
   
   const deliveryTableRows = useMemo((): DeliveryTableRow[] => {
@@ -1005,26 +1003,6 @@ const handleDistrictFilterChange = (value: number | null) => {
     return rows;
   }, [deliveryData, expandedItems]);
 
-  const visibleDeliveryTableRows = useMemo(() => {
-    const q = tableSearch.trim().toLowerCase();
-    if (!q) return deliveryTableRows;
-    return deliveryTableRows.filter((record) => {
-      const d = record.delivery;
-      const district = districtLabel(d).toLowerCase();
-      const good = String(record.item?.good?.name || d.goods || '').toLowerCase();
-      const phone = String(d.phone || '').toLowerCase();
-      const address = String(d.address || '').toLowerCase();
-      const qty = String(record.item?.quantity ?? d.number ?? '');
-      return (
-        district.includes(q) ||
-        good.includes(q) ||
-        phone.includes(q) ||
-        address.includes(q) ||
-        qty.includes(q)
-      );
-    });
-  }, [deliveryTableRows, tableSearch]);
-
   const toggleDeliverySelection = (deliveryId: number, checked: boolean) => {
     setSelectedRowKeys((prev) =>
       checked ? Array.from(new Set([...prev, deliveryId])) : prev.filter((id) => id !== deliveryId),
@@ -1036,22 +1014,23 @@ const handleDistrictFilterChange = (value: number | null) => {
   const deliveryFilterFields = useMemo((): FilterField[] => {
     const fields: FilterField[] = [
       {
-        key: 'tableSearch',
+        key: 'search',
         label: 'Хайлт',
         type: 'text',
         placeholder: 'Дүүрэг, бараа, утас, хаяг…',
-        className: 'w-[min(100%,11rem)] shrink-0 sm:w-[13.5rem]',
-      },
-      {
-        key: 'phone',
-        label: 'Утас',
-        type: 'text',
-        placeholder: 'Утас',
+        className: 'w-[min(100%,14rem)] shrink-0 sm:w-72',
       },
       { key: 'startDate', label: 'Эхлэх огноо', type: 'ymd-date', placeholder: 'yyyy.mm.dd' },
       { key: 'endDate', label: 'Дуусах огноо', type: 'ymd-date', placeholder: 'yyyy.mm.dd' },
     ];
-    if (permissions.includes('delivery:excel_import_delivery')) {
+    if (showStaffColumns) {
+      fields.splice(1, 0, {
+        key: 'districtId',
+        label: 'Дүүрэг',
+        type: 'select',
+        searchable: true,
+        options: districts.map((d) => ({ value: String(d.id), label: d.name })),
+      });
       fields.splice(2, 0, {
         key: 'driverId',
         label: 'Жолооч',
@@ -1062,29 +1041,21 @@ const handleDistrictFilterChange = (value: number | null) => {
           label: d.username || `#${d.id}`,
         })),
       });
-      fields.push({
-        key: 'districtId',
-        label: 'Дүүрэг',
-        type: 'select',
-        searchable: true,
-        options: districts.map((d) => ({ value: String(d.id), label: d.name })),
-      });
     }
     return fields;
-  }, [districts, realdriver, permissions]);
+  }, [districts, realdriver, showStaffColumns]);
 
   const hasActiveListFilters = Boolean(
-    filterDraft.phone ||
+    filterDraft.search.trim() ||
       filterDraft.driverId ||
       filterDraft.startDate ||
       filterDraft.endDate ||
       filterDraft.districtId ||
-      filterDraft.tableSearch.trim() ||
       selectedStatuses.length > 0,
   );
 
   const applyFilterDraft = () => {
-    setPhoneFilter(filterDraft.phone.trim());
+    setSearchFilter(filterDraft.search.trim());
     setDateRange([filterDraft.startDate, filterDraft.endDate]);
     setDriverFilter(filterDraft.driverId ? Number(filterDraft.driverId) : null);
     setDistrictFilter(filterDraft.districtId ? Number(filterDraft.districtId) : null);
@@ -1094,16 +1065,14 @@ const handleDistrictFilterChange = (value: number | null) => {
 
   const clearListFilters = () => {
     const empty = {
-      phone: '',
+      search: '',
       driverId: null,
       startDate: '',
       endDate: '',
       districtId: null,
-      tableSearch: '',
     };
     setFilterDraft(empty);
-    setTableSearch('');
-    setPhoneFilter('');
+    setSearchFilter('');
     setDateRange(['', '']);
     setDriverFilter(null);
     setDistrictFilter(null);
@@ -1114,11 +1083,11 @@ const handleDistrictFilterChange = (value: number | null) => {
 
   const pageDeliveryIds = useMemo(() => {
     const ids = new Set<number>();
-    for (const row of visibleDeliveryTableRows) {
+    for (const row of deliveryTableRows) {
       if (row.itemIndex === 0) ids.add(row.delivery.id);
     }
     return Array.from(ids);
-  }, [visibleDeliveryTableRows]);
+  }, [deliveryTableRows]);
 
   const allPageSelected =
     pageDeliveryIds.length > 0 && pageDeliveryIds.every((id) => selectedRowKeys.includes(id));
@@ -1546,11 +1515,17 @@ const handleExcelImport = (e: React.ChangeEvent<HTMLInputElement>) => {
 
       <MFilters
         dense
+        className="delivery-admin-filters border-[color:var(--neon-green)]/35 bg-neon/[0.06]"
         fields={deliveryFilterFields}
         values={filterDraft}
         onChange={(key, value) => {
           setFilterDraft((prev) => ({ ...prev, [key]: value }));
-          if (key === 'tableSearch') setTableSearch(String(value ?? ''));
+          if (key === 'districtId') {
+            const id = value ? Number(value) : null;
+            setDistrictFilter(Number.isFinite(id) ? id : null);
+            setPagination((p) => ({ ...p, current: 1 }));
+            setSelectedRowKeys([]);
+          }
         }}
         onSearch={applyFilterDraft}
         onClear={clearListFilters}
@@ -1639,7 +1614,7 @@ const handleExcelImport = (e: React.ChangeEvent<HTMLInputElement>) => {
               </MTableRow>
             </MTableHeader>
             <MTableBody>
-              {visibleDeliveryTableRows.length === 0 ? (
+              {deliveryTableRows.length === 0 ? (
                 <MTableRow>
                   <MTableCell
                     colSpan={showStaffColumns ? 14 : 11}
@@ -1649,7 +1624,7 @@ const handleExcelImport = (e: React.ChangeEvent<HTMLInputElement>) => {
                   </MTableCell>
                 </MTableRow>
               ) : (
-                visibleDeliveryTableRows.map((record) => (
+                deliveryTableRows.map((record) => (
                   <MTableRow
                     key={record.key}
                     className={cn(
@@ -1681,7 +1656,10 @@ const handleExcelImport = (e: React.ChangeEvent<HTMLInputElement>) => {
                       </MTableCell>
                     ) : null}
                     {record.itemIndex === 0 ? (
-                      <MTableCell rowSpan={record.itemCount} className="align-middle font-semibold text-emerald-400">
+                      <MTableCell
+                        rowSpan={record.itemCount}
+                        className="align-middle font-semibold text-[color:var(--neon-green-dim)]"
+                      >
                         {districtLabel(record.delivery)}
                       </MTableCell>
                     ) : null}

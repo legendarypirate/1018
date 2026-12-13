@@ -62,7 +62,7 @@ export function MFilters({
         type="button"
         onClick={onSearch}
         size="sm"
-        className="h-8 cursor-pointer gap-1.5 bg-neon/80 px-2.5 text-xs text-white shadow-sm hover:bg-neon/90"
+        className="h-8 cursor-pointer gap-1.5 bg-[color:var(--neon-green-dim)] px-2.5 text-xs font-semibold text-white shadow-sm hover:bg-[color:var(--neon-green)]"
       >
         <Search className="size-3.5" />
         {searchLabel}
@@ -91,7 +91,7 @@ export function MFilters({
         )}
       >
         <div className="flex flex-wrap items-center gap-1.5">
-          <ListFilter className="size-3.5 shrink-0 text-neon/80" aria-hidden />
+          <ListFilter className="size-3.5 shrink-0 text-[color:var(--neon-green-dim)]" aria-hidden />
           {fields.map((field) => (
             <FilterFieldControl
               key={field.key}

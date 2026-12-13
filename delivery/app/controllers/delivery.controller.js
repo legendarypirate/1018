@@ -10,6 +10,10 @@ const deliveryStock = require("../services/deliveryStock.service");
 const cloudinary = require('../config/cloudinary');
 const { ubDayRange, ubTodayRange, isYmd } = require("../utils/timezone");
 const { notifyDriver } = require("../services/fcm.service");
+const {
+  districtIdsFromSearchText,
+  distIdWhereClause,
+} = require("../utils/deliveryDistricts");
 
 exports.upload = async (req, res) => {
   try {
@@ -914,14 +918,15 @@ exports.findAll = async (req, res) => {
     const startDate = req.query.start_date;
     const endDate = req.query.end_date;
     const phone = req.query.phone;
+    const q = String(req.query.q || req.query.search || phone || "").trim();
     const driverId = req.query.driver_id;
-    const distId = req.query.dist_id; // Add district ID filter
+    const distId = req.query.dist_id;
     const is_good_back = req.query.is_good_back;
 
-    // Build WHERE clause
     const where = {
       is_deleted: { [Op.not]: true },
     };
+    const andParts = [];
 
     if (merchantId) {
       where.merchant_id = merchantId;
@@ -931,37 +936,55 @@ exports.findAll = async (req, res) => {
       where.status = { [Op.in]: statusIds };
     }
 
-    if (phone) {
-      where.phone = { [Op.like]: `%${phone}%` }; // partial match
-    }
-
-    if (driverId) {
-      where.driver_id = driverId;
-    }
-
-    if (distId) {
-      const parsedDistId = parseInt(distId, 10);
-      // 7 = Орон нутаг: include explicit rural rows and older imports with no district
-      if (parsedDistId === 7) {
-        where[Op.or] = [
-          { dist_id: 7 },
-          { dist_id: null },
-          { is_rural: true },
-        ];
-      } else {
-        where.dist_id = parsedDistId;
+    if (driverId != null && driverId !== "") {
+      const parsedDriverId = parseInt(driverId, 10);
+      if (!Number.isNaN(parsedDriverId)) {
+        where.driver_id = parsedDriverId;
       }
+    }
+
+    if (distId != null && distId !== "") {
+      const distClause = distIdWhereClause(distId, Op);
+      if (distClause) andParts.push(distClause);
+    }
+
+    if (q) {
+      const like = `%${q}%`;
+      const orConditions = [
+        { phone: { [Op.iLike]: like } },
+        { address: { [Op.iLike]: like } },
+        { goods: { [Op.iLike]: like } },
+        { comment: { [Op.iLike]: like } },
+        { delivery_id: { [Op.iLike]: like } },
+      ];
+
+      const districtIds = districtIdsFromSearchText(q);
+      for (const did of districtIds) {
+        const clause = distIdWhereClause(did, Op);
+        if (clause) orConditions.push(clause);
+      }
+
+      orConditions.push({
+        id: {
+          [Op.in]: db.sequelize.literal(
+            `(SELECT di.delivery_id FROM delivery_items di INNER JOIN goods g ON g.id = di.good_id WHERE g.name ILIKE ${db.sequelize.escape(like)})`,
+          ),
+        },
+      });
+
+      andParts.push({ [Op.or]: orConditions });
     }
 
     if (is_good_back !== undefined) {
       if (is_good_back === "false" || is_good_back === false) {
-        where[Op.and] = [
-          ...(where[Op.and] || []),
-          { [Op.or]: [{ is_good_back: false }, { is_good_back: null }] },
-        ];
+        andParts.push({ [Op.or]: [{ is_good_back: false }, { is_good_back: null }] });
       } else if (is_good_back === "true" || is_good_back === true) {
         where.is_good_back = true;
       }
+    }
+
+    if (andParts.length > 0) {
+      where[Op.and] = [...(where[Op.and] || []), ...andParts];
     }
 
     // Date range (inclusive, Ulaanbaatar time)
