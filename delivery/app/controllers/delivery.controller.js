@@ -887,11 +887,15 @@ exports.toggleGoodBack = async (req, res) => {
       });
     }
 
-    const notCancelled = deliveries.filter((d) => Number(d.status) !== 4);
-    if (notCancelled.length > 0) {
+    const eligibleStatuses = deliveryStock.RESTORE_STOCK_STATUSES;
+    const notEligible = deliveries.filter(
+      (d) => !eligibleStatuses.includes(Number(d.status)),
+    );
+    if (notEligible.length > 0) {
       return res.status(400).json({
         success: false,
-        message: "Зөвхөн цуцлагдсан хүргэлт дээр Бараа авсан гэж тэмдэглэнэ.",
+        message:
+          "Зөвхөн цуцлагдсан эсвэл буцаасан хүргэлт дээр Бараа авсан гэж тэмдэглэнэ.",
       });
     }
 
@@ -1010,7 +1014,20 @@ exports.findAll = async (req, res) => {
       where.delivered_at = { [Op.between]: [start, end] };
     }
 
-    const order = [["id", "DESC"]];
+    let order = [["id", "DESC"]];
+    if (is_good_back === "false" || is_good_back === false) {
+      order = [
+        [
+          db.sequelize.fn(
+            "COALESCE",
+            db.sequelize.col("deliveries.delivered_at"),
+            db.sequelize.col("deliveries.updatedAt"),
+          ),
+          "DESC",
+        ],
+        ["id", "DESC"],
+      ];
+    }
 
     const count = await Delivery.count({
       where,

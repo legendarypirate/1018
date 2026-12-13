@@ -326,6 +326,9 @@ type DeliveryFormFields = {
   merchantId: string;
 };
 
+/** Цуцалсан (4), буцаасан (5) — агуулах руу буцаах хүлээгдэж буй */
+const GOODS_NOT_RETURNED_STATUS_IDS = [4, 5];
+
 const emptyDeliveryForm = (): DeliveryFormFields => ({
   phone: '',
   address: '',
@@ -879,7 +882,7 @@ const handleDistrictFilterChange = (value: number | null) => {
     let cancelled = false;
     const loadCount = async () => {
       try {
-        let url = `${process.env.NEXT_PUBLIC_API_URL}/api/delivery?page=1&limit=1&status_ids=4&is_good_back=false`;
+        let url = `${process.env.NEXT_PUBLIC_API_URL}/api/delivery?page=1&limit=1&status_ids=${GOODS_NOT_RETURNED_STATUS_IDS.join(',')}&is_good_back=false`;
         if (isMerchant && user.id) {
           url += `&merchant_id=${user.id}`;
         }
@@ -1019,7 +1022,9 @@ const handleDistrictFilterChange = (value: number | null) => {
         }
 
         const ignoreDates = Boolean(searchFilter.trim()) || goodsNotTakenFilter;
-        const statusIdsForQuery = goodsNotTakenFilter ? [4] : selectedStatuses;
+        const statusIdsForQuery = goodsNotTakenFilter
+          ? GOODS_NOT_RETURNED_STATUS_IDS
+          : selectedStatuses;
 
         if (statusIdsForQuery.length > 0) {
           url += `&status_ids=${statusIdsForQuery.join(',')}`;
@@ -1501,7 +1506,9 @@ const handleExcelImport = (e: React.ChangeEvent<HTMLInputElement>) => {
   );
   const canToggleGoodBack =
     selectedDeliveriesForActions.length > 0 &&
-    selectedDeliveriesForActions.every((d) => Number(d.status) === 4);
+    selectedDeliveriesForActions.every((d) =>
+      GOODS_NOT_RETURNED_STATUS_IDS.includes(Number(d.status)),
+    );
   const allSelectedGoodBack =
     canToggleGoodBack &&
     selectedDeliveriesForActions.every((d) => Boolean(d.is_good_back));
@@ -1512,7 +1519,9 @@ const handleExcelImport = (e: React.ChangeEvent<HTMLInputElement>) => {
       return;
     }
     if (!canToggleGoodBack) {
-      toast.warning('Зөвхөн цуцлагдсан хүргэлт дээр Бараа авсан гэж тэмдэглэнэ');
+      toast.warning(
+        'Зөвхөн цуцалсан эсвэл буцаасан хүргэлт дээр Бараа авсан гэж тэмдэглэнэ',
+      );
       return;
     }
     try {
