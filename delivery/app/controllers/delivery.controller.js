@@ -1180,7 +1180,18 @@ exports.findOne = async (req, res) => {
           model: Status,
           as: 'status_name',   // alias for status table
           attributes: ['id', 'status']
-        }
+        },
+        {
+          model: DeliveryItem,
+          as: "items",
+          include: [
+            {
+              model: Good,
+              as: "good",
+              attributes: ["id", "name", "image_url"],
+            },
+          ],
+        },
       ]
     });
 
