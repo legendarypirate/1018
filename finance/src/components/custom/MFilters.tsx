@@ -7,6 +7,7 @@ import { Label } from '@/components/ui/label';
 import { cn } from '@/lib/utils';
 import { MDatepicker } from './MDatepicker';
 import { MInput, MSelect } from './MFields';
+import { MSearchableSelect } from './MSearchableSelect';
 
 export interface FilterOption {
   label: string;
@@ -22,7 +23,7 @@ type FilterFieldBase = {
 
 export type FilterField =
   | (FilterFieldBase & { type: 'text' })
-  | (FilterFieldBase & { type: 'select'; options: FilterOption[] })
+  | (FilterFieldBase & { type: 'select'; options: FilterOption[]; searchable?: boolean })
   | (FilterFieldBase & { type: 'ymd-date' });
 
 export interface MFiltersProps {
@@ -139,6 +140,10 @@ export function MFilters({
 
 const denseFieldWidth = 'w-[128px] shrink-0 sm:w-[136px]';
 
+function denseWidthForField(field: FilterField) {
+  return field.className ?? denseFieldWidth;
+}
+
 function FilterFieldControl({
   field,
   value,
@@ -166,20 +171,32 @@ function FilterFieldControl({
           onKeyDown={(e) => {
             if (e.key === 'Enter') onSearch();
           }}
-          className={dense ? denseFieldWidth : undefined}
+          className={dense ? denseWidthForField(field) : undefined}
         />
       )}
-      {field.type === 'select' && (
-        <MSelect
-          className={dense ? denseFieldWidth : undefined}
-          triggerClassName={dense ? denseFieldWidth : undefined}
-          options={field.options}
-          value={(value as string | null | undefined) ?? null}
-          onValueChange={(next) => onChange(field.key, next)}
-          placeholder={field.placeholder ?? field.label}
-          allowClear
-        />
-      )}
+      {field.type === 'select' &&
+        (field.searchable ? (
+          <MSearchableSelect
+            className={dense ? denseWidthForField(field) : undefined}
+            triggerClassName={dense ? denseWidthForField(field) : undefined}
+            options={field.options}
+            value={(value as string | null | undefined) ?? null}
+            onValueChange={(next) => onChange(field.key, next)}
+            placeholder={field.placeholder ?? field.label}
+            allowClear
+            searchPlaceholder={`${field.label} хайх…`}
+          />
+        ) : (
+          <MSelect
+            className={dense ? denseFieldWidth : undefined}
+            triggerClassName={dense ? denseFieldWidth : undefined}
+            options={field.options}
+            value={(value as string | null | undefined) ?? null}
+            onValueChange={(next) => onChange(field.key, next)}
+            placeholder={field.placeholder ?? field.label}
+            allowClear
+          />
+        ))}
       {field.type === 'ymd-date' && (
         <MDatepicker
           value={(value as string | undefined) ?? ''}

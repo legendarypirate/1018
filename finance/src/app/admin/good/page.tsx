@@ -387,7 +387,12 @@ export default function GoodPage() {
     const n = Number(value) || 0;
     if (!onClick || n <= 0) return <span>{n}</span>;
     return (
-      <Button type="button" variant="link" className="h-auto p-0 font-semibold" onClick={onClick}>
+      <Button
+        type="button"
+        variant="link"
+        className="h-auto p-0 text-[length:inherit] font-semibold"
+        onClick={onClick}
+      >
         {n}
       </Button>
     );
@@ -403,19 +408,19 @@ export default function GoodPage() {
     {
       key: 'image',
       title: 'Зураг',
-      className: 'w-[72px]',
+      className: 'w-16',
       render: (row) => (
         <button
           type="button"
           onClick={() => openImage(row)}
-          className="flex h-10 w-10 items-center justify-center overflow-hidden rounded-md border border-border bg-muted/40 transition hover:ring-2 hover:ring-ring"
+          className="flex h-9 w-9 items-center justify-center overflow-hidden rounded-md border border-border bg-muted/40 transition hover:ring-2 hover:ring-ring"
           title="Зураг тохируулах"
         >
           {row.image_url ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img src={row.image_url} alt="" className="h-full w-full object-cover" />
           ) : (
-            <ImageIcon className="h-4 w-4 text-muted-foreground" />
+            <ImageIcon className="h-5 w-5 text-muted-foreground" />
           )}
         </button>
       ),
@@ -427,7 +432,7 @@ export default function GoodPage() {
         <Button
           type="button"
           variant="link"
-          className="h-auto p-0 gap-1 font-medium text-foreground"
+          className="h-auto p-0 gap-1 text-[length:inherit] font-medium text-foreground"
           onClick={() => openPrice(row)}
         >
           <DollarSign className="h-4 w-4" />
@@ -462,10 +467,13 @@ export default function GoodPage() {
   ];
 
   return (
-    <AdminPage title="Агуулахын бараа">
+    <AdminPage title="Агуулахын бараа" className="admin-good-page space-y-5">
       <AdminToolbar
+        className="gap-3 py-1"
         filters={
           <AdminSearchInput
+            inputSize="default"
+            containerClassName="w-[min(100%,14rem)] shrink-0 sm:w-60"
             placeholder="Барааны нэрээр хайх..."
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
@@ -506,7 +514,7 @@ export default function GoodPage() {
         onChange={handleGoodExcelImport}
       />
 
-      <AdminTable rowKey="id" loading={loading || importing} columns={columns} data={pageData} compact />
+      <AdminTable rowKey="id" loading={loading || importing} columns={columns} data={pageData} />
 
       <AdminPagination
         current={pagination.current}

@@ -18,7 +18,12 @@ export default function AdminSearchInput({
 }: AdminSearchInputProps) {
   return (
     <div className={cn('relative', adminFilterWidths.search, containerClassName)}>
-      <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+      <Search
+        className={cn(
+          'pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground',
+          inputSize === 'default' ? 'h-4 w-4' : 'h-3.5 w-3.5',
+        )}
+      />
       <AdminInput inputSize={inputSize} className={cn('pl-8', className)} {...props} />
     </div>
   );

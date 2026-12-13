@@ -49,11 +49,11 @@ export default function AdminTable<T extends object>({
     <div
       className={cn(
         'overflow-x-auto rounded-lg border border-[color:var(--table-row-line)] bg-card',
-        compact && 'admin-shadcn-table-compact',
+        compact ? 'admin-shadcn-table-compact' : 'admin-shadcn-table-standard',
         loading && 'opacity-60',
       )}
     >
-      <table className="w-full caption-bottom text-sm text-foreground">
+      <table className="w-full caption-bottom text-foreground">
         <TableHeader className="bg-[color:var(--table-header-bg)]">
           <TableRow className="border-[color:var(--table-row-line)] hover:bg-transparent">
             {columns.map((col) => (

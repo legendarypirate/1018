@@ -542,7 +542,9 @@ const [districtFilter, setDistrictFilter] = useState<number | null>(null);
     startDate: '',
     endDate: '',
     districtId: null as string | null,
+    tableSearch: '',
   });
+  const [tableSearch, setTableSearch] = useState('');
   const [listTab, setListTab] = useState('list');
   const handleIsPaidChange = (checked: boolean) => {
     setIsPaid(checked);
@@ -1002,6 +1004,26 @@ const handleDistrictFilterChange = (value: number | null) => {
     return rows;
   }, [deliveryData, expandedItems]);
 
+  const visibleDeliveryTableRows = useMemo(() => {
+    const q = tableSearch.trim().toLowerCase();
+    if (!q) return deliveryTableRows;
+    return deliveryTableRows.filter((record) => {
+      const d = record.delivery;
+      const district = districtLabel(d).toLowerCase();
+      const good = String(record.item?.good?.name || d.goods || '').toLowerCase();
+      const phone = String(d.phone || '').toLowerCase();
+      const address = String(d.address || '').toLowerCase();
+      const qty = String(record.item?.quantity ?? d.number ?? '');
+      return (
+        district.includes(q) ||
+        good.includes(q) ||
+        phone.includes(q) ||
+        address.includes(q) ||
+        qty.includes(q)
+      );
+    });
+  }, [deliveryTableRows, tableSearch]);
+
   const toggleDeliverySelection = (deliveryId: number, checked: boolean) => {
     setSelectedRowKeys((prev) =>
       checked ? Array.from(new Set([...prev, deliveryId])) : prev.filter((id) => id !== deliveryId),
@@ -1013,6 +1035,13 @@ const handleDistrictFilterChange = (value: number | null) => {
   const deliveryFilterFields = useMemo((): FilterField[] => {
     const fields: FilterField[] = [
       {
+        key: 'tableSearch',
+        label: 'Хайлт',
+        type: 'text',
+        placeholder: 'Дүүрэг, бараа, утас, хаяг…',
+        className: 'w-[min(100%,11rem)] shrink-0 sm:w-[13.5rem]',
+      },
+      {
         key: 'phone',
         label: 'Утас',
         type: 'text',
@@ -1022,10 +1051,11 @@ const handleDistrictFilterChange = (value: number | null) => {
       { key: 'endDate', label: 'Дуусах огноо', type: 'ymd-date', placeholder: 'yyyy.mm.dd' },
     ];
     if (permissions.includes('delivery:excel_import_delivery')) {
-      fields.splice(1, 0, {
+      fields.splice(2, 0, {
         key: 'driverId',
         label: 'Жолооч',
         type: 'select',
+        searchable: true,
         options: realdriver.map((d) => ({
           value: String(d.id),
           label: d.username || `#${d.id}`,
@@ -1035,6 +1065,7 @@ const handleDistrictFilterChange = (value: number | null) => {
         key: 'districtId',
         label: 'Дүүрэг',
         type: 'select',
+        searchable: true,
         options: districts.map((d) => ({ value: String(d.id), label: d.name })),
       });
     }
@@ -1047,6 +1078,7 @@ const handleDistrictFilterChange = (value: number | null) => {
       filterDraft.startDate ||
       filterDraft.endDate ||
       filterDraft.districtId ||
+      filterDraft.tableSearch.trim() ||
       selectedStatuses.length > 0,
   );
 
@@ -1066,8 +1098,10 @@ const handleDistrictFilterChange = (value: number | null) => {
       startDate: '',
       endDate: '',
       districtId: null,
+      tableSearch: '',
     };
     setFilterDraft(empty);
+    setTableSearch('');
     setPhoneFilter('');
     setDateRange(['', '']);
     setDriverFilter(null);
@@ -1079,11 +1113,11 @@ const handleDistrictFilterChange = (value: number | null) => {
 
   const pageDeliveryIds = useMemo(() => {
     const ids = new Set<number>();
-    for (const row of deliveryTableRows) {
+    for (const row of visibleDeliveryTableRows) {
       if (row.itemIndex === 0) ids.add(row.delivery.id);
     }
     return Array.from(ids);
-  }, [deliveryTableRows]);
+  }, [visibleDeliveryTableRows]);
 
   const allPageSelected =
     pageDeliveryIds.length > 0 && pageDeliveryIds.every((id) => selectedRowKeys.includes(id));
@@ -1513,9 +1547,10 @@ const handleExcelImport = (e: React.ChangeEvent<HTMLInputElement>) => {
         dense
         fields={deliveryFilterFields}
         values={filterDraft}
-        onChange={(key, value) =>
-          setFilterDraft((prev) => ({ ...prev, [key]: value }))
-        }
+        onChange={(key, value) => {
+          setFilterDraft((prev) => ({ ...prev, [key]: value }));
+          if (key === 'tableSearch') setTableSearch(String(value ?? ''));
+        }}
         onSearch={applyFilterDraft}
         onClear={clearListFilters}
         hasActiveFilters={hasActiveListFilters}
@@ -1603,7 +1638,7 @@ const handleExcelImport = (e: React.ChangeEvent<HTMLInputElement>) => {
               </MTableRow>
             </MTableHeader>
             <MTableBody>
-              {deliveryTableRows.length === 0 ? (
+              {visibleDeliveryTableRows.length === 0 ? (
                 <MTableRow>
                   <MTableCell
                     colSpan={showStaffColumns ? 14 : 11}
@@ -1613,7 +1648,7 @@ const handleExcelImport = (e: React.ChangeEvent<HTMLInputElement>) => {
                   </MTableCell>
                 </MTableRow>
               ) : (
-                deliveryTableRows.map((record) => (
+                visibleDeliveryTableRows.map((record) => (
                   <MTableRow
                     key={record.key}
                     className={cn(

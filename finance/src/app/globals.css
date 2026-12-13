@@ -135,6 +135,55 @@ optgroup {
   vertical-align: middle;
 }
 
+/* Default admin data tables (e.g. /admin/good) — one readable size for headers and cells */
+.admin-shadcn-table-standard table {
+  font-size: 0.9375rem;
+  line-height: 1.5;
+}
+
+.admin-shadcn-table-standard th,
+.admin-shadcn-table-standard td {
+  padding: 0.625rem 0.75rem !important;
+  font-size: inherit;
+  line-height: inherit;
+  vertical-align: middle;
+}
+
+.admin-shadcn-table-standard th {
+  font-weight: 600;
+}
+
+.admin-good-page {
+  --admin-good-type: 0.9375rem;
+}
+
+.admin-good-page h1 {
+  font-size: 1.375rem;
+  line-height: 1.3;
+}
+
+@media (min-width: 640px) {
+  .admin-good-page h1 {
+    font-size: 1.5rem;
+  }
+}
+
+.admin-good-page .admin-shadcn-table-standard table {
+  font-size: var(--admin-good-type);
+  line-height: 1.35;
+}
+
+.admin-good-page .admin-shadcn-table-standard th,
+.admin-good-page .admin-shadcn-table-standard td {
+  padding-top: 0.25rem !important;
+  padding-bottom: 0.25rem !important;
+}
+
+.admin-good-page .admin-table-actions button {
+  height: 2rem;
+  width: 2rem;
+}
+
 .admin-shadcn-table-compact tr {
   border-bottom: 1px solid var(--table-row-line);
 }
