@@ -10,6 +10,9 @@ module.exports = app => {
     router.post("/merchant", report.getTotalPriceByMerchantAndDate);
     router.post("/send-merchant-emails", report.sendMerchantReportEmails);
 
+  router.get("/driver-cash", report.getDriverReportCash);
+  router.post("/driver-cash", report.upsertDriverReportCash);
+
     // Get driver goods report by status
     router.get("/driver-goods", report.getDriverGoodsReport);
 

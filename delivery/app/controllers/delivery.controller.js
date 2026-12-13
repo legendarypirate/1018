@@ -1067,6 +1067,36 @@ exports.findAll = async (req, res) => {
   }
 };
 
+exports.markDeliveriesPaid = async (req, res) => {
+  const { delivery_ids, is_paid } = req.body;
+
+  if (!Array.isArray(delivery_ids) || delivery_ids.length === 0) {
+    return res.status(400).json({
+      success: false,
+      message: "A list of delivery IDs is required.",
+    });
+  }
+
+  try {
+    const paidValue = is_paid !== false;
+    await Delivery.update(
+      { is_paid: paidValue },
+      { where: { id: { [Op.in]: delivery_ids } } }
+    );
+
+    res.json({
+      success: true,
+      message: `Successfully updated ${delivery_ids.length} deliveries (is_paid = ${paidValue}).`,
+    });
+  } catch (error) {
+    console.error("Error updating paid status:", error);
+    res.status(500).json({
+      success: false,
+      message: "Server error while updating paid status.",
+    });
+  }
+};
+
 exports.findAllWithDate = async (req, res) => {
   try {
     const page = parseInt(req.query.page) || 1;
@@ -1139,7 +1169,7 @@ exports.findAllWithDate = async (req, res) => {
         {
           model: User,
           as: 'driver',
-          attributes: ['username'],
+          attributes: ['id', 'username'],
         },
       ],
       order: [['id', 'DESC']],

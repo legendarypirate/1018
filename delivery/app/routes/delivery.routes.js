@@ -9,6 +9,7 @@ module.exports = app => {
     router.post("/allocate", delivery.allocateDeliveries);
     router.post("/toggle-good-back", delivery.toggleGoodBack);
     router.get("/findAllWithDate", delivery.findAllWithDate);
+  router.post("/mark-paid", delivery.markDeliveriesPaid);
 
     // Create a new Tutorial
     router.post("/", delivery.create);

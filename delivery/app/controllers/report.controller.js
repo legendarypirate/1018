@@ -4,6 +4,7 @@ const Op = db.Sequelize.Op;
 const Summary = db.summaries; // Add this
 const Status = db.statuses; // Add this
 const User = db.users; // Add this
+const DriverReportCash = db.driver_report_cashes;
 const emailService = require("../services/email.service");
 
 const dayjs = require("dayjs");
@@ -586,6 +587,96 @@ exports.getDriverGoodsReport = async (req, res) => {
     res.status(500).json({
       success: false,
       message: "Failed to generate driver goods report.",
+      error: error.message,
+    });
+  }
+};
+
+/** Driver report: cash (бэлэн) amounts for a date range */
+exports.getDriverReportCash = async (req, res) => {
+  const { start_date, end_date } = req.query;
+
+  if (!start_date || !end_date) {
+    return res.status(400).json({
+      success: false,
+      message: "start_date and end_date are required.",
+    });
+  }
+
+  try {
+    const rows = await DriverReportCash.findAll({
+      where: { start_date, end_date },
+      include: [
+        {
+          model: User,
+          as: "driver",
+          attributes: ["id", "username"],
+        },
+      ],
+    });
+
+    res.json({
+      success: true,
+      data: rows.map((row) => ({
+        driverId: row.driver_id,
+        driverName: row.driver?.username || null,
+        cash: parseFloat(row.cash) || 0,
+      })),
+    });
+  } catch (error) {
+    console.error("Error fetching driver report cash:", error);
+    res.status(500).json({
+      success: false,
+      message: "Failed to fetch driver report cash.",
+      error: error.message,
+    });
+  }
+};
+
+exports.upsertDriverReportCash = async (req, res) => {
+  const { driver_id, start_date, end_date, cash } = req.body;
+
+  if (!driver_id || !start_date || !end_date) {
+    return res.status(400).json({
+      success: false,
+      message: "driver_id, start_date, and end_date are required.",
+    });
+  }
+
+  const parsedCash = parseFloat(cash);
+  const safeCash = Number.isFinite(parsedCash) ? Math.max(0, parsedCash) : 0;
+
+  try {
+    const driver = await User.findByPk(driver_id);
+    if (!driver) {
+      return res.status(404).json({
+        success: false,
+        message: "Driver not found.",
+      });
+    }
+
+    const [record, created] = await DriverReportCash.findOrCreate({
+      where: { driver_id, start_date, end_date },
+      defaults: { cash: safeCash },
+    });
+
+    if (!created) {
+      await record.update({ cash: safeCash });
+    }
+
+    res.json({
+      success: true,
+      message: "Driver report cash saved.",
+      data: {
+        driverId: record.driver_id,
+        cash: parseFloat(record.cash) || 0,
+      },
+    });
+  } catch (error) {
+    console.error("Error saving driver report cash:", error);
+    res.status(500).json({
+      success: false,
+      message: "Failed to save driver report cash.",
       error: error.message,
     });
   }

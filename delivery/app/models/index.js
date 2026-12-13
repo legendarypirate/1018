@@ -43,6 +43,7 @@ db.wares = require("./ware.model.js")(sequelize, Sequelize);
 db.goods = require("./good.model.js")(sequelize, Sequelize);
 db.requests = require("./request.model.js")(sequelize, Sequelize);
 db.delivery_items = require("./delivery_item.model.js")(sequelize, Sequelize);
+db.driver_report_cashes = require("./driver_report_cash.model.js")(sequelize, Sequelize);
 
 db.histories = require("./history.model.js")(sequelize, Sequelize);
 db.good_histories = require("./good_history.model.js")(sequelize, Sequelize);
@@ -286,5 +287,14 @@ db.deliveries.belongsTo(db.users, {
   as: 'driver', // this allows delivery.driver to access the User (driver) info
 });
 
+db.users.hasMany(db.driver_report_cashes, {
+  foreignKey: 'driver_id',
+  as: 'driver_report_cashes',
+});
+
+db.driver_report_cashes.belongsTo(db.users, {
+  foreignKey: 'driver_id',
+  as: 'driver',
+});
 
 module.exports = db;

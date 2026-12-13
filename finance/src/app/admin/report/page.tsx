@@ -1,11 +1,12 @@
 'use client';
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { toast } from 'sonner';
 import dayjs from 'dayjs';
 import { Download, Printer } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
 import { AdminDrawer } from '@/components/admin';
 import {
@@ -22,6 +23,11 @@ import {
 } from '@/components/custom';
 import { Loader2 } from 'lucide-react';
 import * as XLSX from 'xlsx';
+import {
+  fetchDriverReportCash,
+  markDeliveriesPaid,
+  saveDriverReportCash,
+} from './report.service';
 
 interface Delivery {
   id: number;
@@ -33,7 +39,9 @@ interface Delivery {
   price: number;
   comment: string;
   driver_comment?: string;
-  driver: { username: string };
+  driver_id?: number;
+  is_paid?: boolean;
+  driver?: { id?: number; username: string };
   createdAt: string;
   updatedAt: string;
   merchant: { username: string };
@@ -48,6 +56,7 @@ interface ReportRow {
   key: string;
   dateRange: string;
   driverName: string;
+  driverId?: number;
   totalDeliveries: number;
   totalPrice: number;
   salary: number;
@@ -121,8 +130,17 @@ export default function DeliveryPage() {
 
   const [detailDrawerOpen, setDetailDrawerOpen] = useState(false);
   const [selectedReportRow, setSelectedReportRow] = useState<ReportRow | null>(null);
+  const [selectedDriverNames, setSelectedDriverNames] = useState<string[]>([]);
+  const [selectedDeliveryIdsInDetail, setSelectedDeliveryIdsInDetail] = useState<number[]>([]);
+  const [markingDriversPaid, setMarkingDriversPaid] = useState(false);
+  const [markingDetailPaid, setMarkingDetailPaid] = useState(false);
+  const [driverCashByName, setDriverCashByName] = useState<Record<string, number>>({});
+  const reportDataRef = useRef<ReportRow[]>([]);
+  const driverCashByNameRef = useRef<Record<string, number>>({});
+  const cashSaveTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
 
   const showSalary = selectedStatusIds.includes(3);
+  const showDriverSettlement = showSalary;
 
   const openNotification = (type: 'success' | 'error', messageText: string) => {
     if (type === 'success') toast.success(messageText);
@@ -166,7 +184,142 @@ export default function DeliveryPage() {
     fetchFilterOptions();
   }, []);
 
-  const loadReportData = async () => {
+  useEffect(() => {
+    reportDataRef.current = reportData;
+  }, [reportData]);
+
+  useEffect(() => {
+    driverCashByNameRef.current = driverCashByName;
+  }, [driverCashByName]);
+
+  useEffect(() => {
+    return () => {
+      Object.values(cashSaveTimersRef.current).forEach(clearTimeout);
+    };
+  }, []);
+
+  const getDriverCash = (driverName: string) => Number(driverCashByName[driverName]) || 0;
+
+  const getDriverAccount = (row: ReportRow) => row.difference - getDriverCash(row.driverName);
+
+  const resolveDriverId = (row: ReportRow): number | undefined => {
+    if (row.driverId) return row.driverId;
+    const match = driverOptions.find((d) => d.username === row.driverName);
+    if (!match?.id) return undefined;
+    const id = Number(match.id);
+    return Number.isFinite(id) ? id : undefined;
+  };
+
+  const persistDriverCash = async (driverName: string) => {
+    if (!showDriverSettlement || !dateStart || !dateEnd) return;
+    const row = reportDataRef.current.find((r) => r.driverName === driverName);
+    if (!row) return;
+    const driverId = resolveDriverId(row);
+    if (!driverId) return;
+    const cash = Number(driverCashByNameRef.current[driverName]) || 0;
+    try {
+      await saveDriverReportCash({
+        driver_id: driverId,
+        start_date: dateStart,
+        end_date: dateEnd,
+        cash,
+      });
+    } catch (error: unknown) {
+      console.error(error);
+      toast.error(
+        error instanceof Error ? error.message : 'Бэлэн дүнг хадгалахад алдаа гарлаа'
+      );
+    }
+  };
+
+  const schedulePersistDriverCash = (driverName: string) => {
+    const existing = cashSaveTimersRef.current[driverName];
+    if (existing) clearTimeout(existing);
+    cashSaveTimersRef.current[driverName] = setTimeout(() => {
+      void persistDriverCash(driverName);
+    }, 800);
+  };
+
+  const setDriverCashForRow = (driverName: string, rawValue: string) => {
+    const parsed = rawValue === '' ? 0 : Number(rawValue);
+    const cash = Number.isFinite(parsed) ? Math.max(0, parsed) : 0;
+    setDriverCashByName((prev) => {
+      const next = { ...prev, [driverName]: cash };
+      driverCashByNameRef.current = next;
+      return next;
+    });
+    schedulePersistDriverCash(driverName);
+  };
+
+  const flushPersistDriverCash = (driverName: string) => {
+    const existing = cashSaveTimersRef.current[driverName];
+    if (existing) clearTimeout(existing);
+    delete cashSaveTimersRef.current[driverName];
+    void persistDriverCash(driverName);
+  };
+
+  const toggleDriverSelection = (driverName: string, checked: boolean) => {
+    setSelectedDriverNames((prev) =>
+      checked ? [...new Set([...prev, driverName])] : prev.filter((n) => n !== driverName)
+    );
+  };
+
+  const toggleSelectAllDrivers = (checked: boolean) => {
+    setSelectedDriverNames(checked ? reportData.map((r) => r.driverName) : []);
+  };
+
+  const handleMarkDriversAsSettled = async () => {
+    if (selectedDriverNames.length === 0) return;
+    const deliveryIds: number[] = [];
+    selectedDriverNames.forEach((name) => {
+      (driverDeliveriesMap[name] || []).forEach((d) => deliveryIds.push(d.id));
+    });
+    if (deliveryIds.length === 0) {
+      toast.warning('Сонгосон жолоочуудад хүргэлт олдсонгүй');
+      return;
+    }
+    if (!confirm(`${deliveryIds.length} хүргэлтийг тооцоо нийлсэнээр тэмдэглэх үү?`)) return;
+    setMarkingDriversPaid(true);
+    try {
+      await markDeliveriesPaid(deliveryIds, true);
+      toast.success(`${deliveryIds.length} хүргэлт тооцоо нийлсэн болж тэмдэглэгдлээ`);
+      setSelectedDriverNames([]);
+      await loadReportData();
+    } catch (error: unknown) {
+      toast.error(error instanceof Error ? error.message : 'Алдаа гарлаа');
+    } finally {
+      setMarkingDriversPaid(false);
+    }
+  };
+
+  const toggleDetailDelivery = (id: number, checked: boolean) => {
+    setSelectedDeliveryIdsInDetail((prev) =>
+      checked ? [...new Set([...prev, id])] : prev.filter((x) => x !== id)
+    );
+  };
+
+  const toggleSelectAllDetailDeliveries = (checked: boolean) => {
+    setSelectedDeliveryIdsInDetail(checked ? detailDeliveries.map((d) => d.id) : []);
+  };
+
+  const handleMarkDetailAsSettled = async () => {
+    if (selectedDeliveryIdsInDetail.length === 0) return;
+    setMarkingDetailPaid(true);
+    try {
+      await markDeliveriesPaid(selectedDeliveryIdsInDetail, true);
+      toast.success(`${selectedDeliveryIdsInDetail.length} хүргэлт тооцоо нийлсэн болж тэмдэглэгдлээ`);
+      setSelectedDeliveryIdsInDetail([]);
+      await loadReportData({
+        preserveDetailDriver: selectedReportRow?.driverName,
+      });
+    } catch (error: unknown) {
+      toast.error(error instanceof Error ? error.message : 'Алдаа гарлаа');
+    } finally {
+      setMarkingDetailPaid(false);
+    }
+  };
+
+  const loadReportData = async (opts?: { preserveDetailDriver?: string }) => {
     if (!dateStart || !dateEnd) {
       openNotification('error', 'Огноо сонгоно уу');
       return;
@@ -177,10 +330,19 @@ export default function DeliveryPage() {
       return;
     }
 
+    const preserveDetailDriver = opts?.preserveDetailDriver;
+
     setLoading(true);
     setFetchError(null);
-    setDetailDrawerOpen(false);
-    setSelectedReportRow(null);
+    if (!preserveDetailDriver) {
+      setDetailDrawerOpen(false);
+      setSelectedReportRow(null);
+    }
+    setSelectedDriverNames([]);
+    setSelectedDeliveryIdsInDetail([]);
+    if (!preserveDetailDriver) {
+      setDriverCashByName({});
+    }
 
     try {
       const startDate = dateStart;
@@ -227,11 +389,16 @@ export default function DeliveryPage() {
           const deliveredCount = deliveries.filter((d) => Number(d.status) === 3).length;
           const salary = showSalary ? deliveredCount * SALARY_PER_DELIVERY : 0;
           const difference = showSalary ? totalPrice - salary : 0;
+          const driverId =
+            deliveries[0]?.driver_id ??
+            deliveries[0]?.driver?.id ??
+            undefined;
 
           return {
             key: `${selectedStatusIds.join('-')}-${driverName}`,
             dateRange: `${startDate} ~ ${endDate}`,
             driverName,
+            driverId: driverId != null ? Number(driverId) : undefined,
             totalDeliveries,
             totalPrice,
             salary,
@@ -242,6 +409,28 @@ export default function DeliveryPage() {
 
       setDriverDeliveriesMap(groupedByDriver);
       setReportData(reportRows);
+
+      if (preserveDetailDriver) {
+        const row = reportRows.find((r) => r.driverName === preserveDetailDriver);
+        if (row) {
+          setSelectedReportRow(row);
+          setDetailDrawerOpen(true);
+        }
+      }
+
+      if (showDriverSettlement) {
+        try {
+          const cashRows = await fetchDriverReportCash(startDate, endDate);
+          const byName: Record<string, number> = {};
+          cashRows.forEach((entry) => {
+            if (entry.driverName) byName[entry.driverName] = entry.cash;
+          });
+          setDriverCashByName(byName);
+        } catch (cashError) {
+          console.error(cashError);
+          setDriverCashByName({});
+        }
+      }
     } catch (error: any) {
       console.error('Error loading report data:', error);
       setFetchError(error.message || 'Failed to load report data');
@@ -267,6 +456,7 @@ export default function DeliveryPage() {
 
   const handleRowClick = (record: ReportRow) => {
     setSelectedReportRow(record);
+    setSelectedDeliveryIdsInDetail([]);
     setDetailDrawerOpen(true);
   };
 
@@ -313,8 +503,10 @@ export default function DeliveryPage() {
       );
 
       const headers = showSalary
-        ? ['Огноо', 'Жолооч', 'Нийт хүргэлт', 'Нийт тооцоо', 'Цалин', 'Зөрүү']
+        ? ['Огноо', 'Жолооч', 'Нийт хүргэлт', 'Нийт тооцоо', 'Цалин', 'Зөрүү', 'Бэлэн', 'Дансаар']
         : ['Огноо', 'Жолооч', 'Нийт', 'Нийт тооцоо'];
+
+      const cashTotal = reportData.reduce((sum, row) => sum + getDriverCash(row.driverName), 0);
 
       const excelData = [
         headers,
@@ -327,11 +519,22 @@ export default function DeliveryPage() {
                 row.totalPrice,
                 row.salary,
                 row.difference,
+                getDriverCash(row.driverName),
+                getDriverAccount(row),
               ]
             : [row.dateRange, row.driverName, row.totalDeliveries, row.totalPrice]
         ),
         showSalary
-          ? ['Нийт', '', excelTotals.totalDeliveries, excelTotals.totalPrice, excelTotals.salary, excelTotals.difference]
+          ? [
+              'Нийт',
+              '',
+              excelTotals.totalDeliveries,
+              excelTotals.totalPrice,
+              excelTotals.salary,
+              excelTotals.difference,
+              cashTotal,
+              excelTotals.difference - cashTotal,
+            ]
           : ['Нийт', '', excelTotals.totalDeliveries, excelTotals.totalPrice],
       ];
 
@@ -406,8 +609,29 @@ export default function DeliveryPage() {
           <Download className="mr-1 h-4 w-4" />
           Excel татах
         </Button>
+        {showDriverSettlement ? (
+          <Button
+            type="button"
+            size="sm"
+            disabled={
+              loading || markingDriversPaid || selectedDriverNames.length === 0 || reportData.length === 0
+            }
+            onClick={handleMarkDriversAsSettled}
+          >
+            {markingDriversPaid ? (
+              <Loader2 className="mr-1 h-4 w-4 animate-spin" />
+            ) : null}
+            Тооцоо нийлсэнээр тэмдэглэх
+          </Button>
+        ) : null}
         {fetchError ? <span className="text-sm text-destructive">{fetchError}</span> : null}
       </div>
+
+      {showDriverSettlement && selectedDriverNames.length > 0 ? (
+        <p className="report-no-print text-sm text-muted-foreground">
+          {selectedDriverNames.length} жолооч сонгогдсон
+        </p>
+      ) : null}
 
       {reportData.length > 0 && (
         <p className="report-no-print text-sm text-muted-foreground">
@@ -419,6 +643,18 @@ export default function DeliveryPage() {
         <MTable>
           <MTableHeader>
             <MTableRow>
+              {showDriverSettlement ? (
+                <MTableHead className="w-10">
+                  <MCheckbox
+                    id="select-all-drivers"
+                    label=""
+                    checked={
+                      reportData.length > 0 && selectedDriverNames.length === reportData.length
+                    }
+                    onCheckedChange={(c) => toggleSelectAllDrivers(c === true)}
+                  />
+                </MTableHead>
+              ) : null}
               <MTableHead>Огноо</MTableHead>
               <MTableHead>Жолооч</MTableHead>
               <MTableHead className="text-right">Нийт хүргэлт</MTableHead>
@@ -427,6 +663,8 @@ export default function DeliveryPage() {
                 <>
                   <MTableHead className="text-right">Цалин</MTableHead>
                   <MTableHead className="text-right">Зөрүү</MTableHead>
+                  <MTableHead className="text-right">Бэлэн</MTableHead>
+                  <MTableHead className="text-right">Дансаар</MTableHead>
                 </>
               ) : null}
             </MTableRow>
@@ -434,7 +672,10 @@ export default function DeliveryPage() {
           <MTableBody>
             {reportData.length === 0 ? (
               <MTableRow>
-                <MTableCell colSpan={showSalary ? 6 : 4} className="h-24 text-center text-muted-foreground">
+                <MTableCell
+                  colSpan={showSalary ? (showDriverSettlement ? 9 : 8) : 4}
+                  className="h-24 text-center text-muted-foreground"
+                >
                   Тайлан байхгүй байна
                 </MTableCell>
               </MTableRow>
@@ -446,6 +687,18 @@ export default function DeliveryPage() {
                     className="cursor-pointer hover:bg-muted/40"
                     onClick={() => handleRowClick(row)}
                   >
+                    {showDriverSettlement ? (
+                      <MTableCell onClick={(e) => e.stopPropagation()}>
+                        <MCheckbox
+                          id={`driver-${row.key}`}
+                          label=""
+                          checked={selectedDriverNames.includes(row.driverName)}
+                          onCheckedChange={(c) =>
+                            toggleDriverSelection(row.driverName, c === true)
+                          }
+                        />
+                      </MTableCell>
+                    ) : null}
                     <MTableCell>{row.dateRange}</MTableCell>
                     <MTableCell className="font-medium text-primary">{row.driverName}</MTableCell>
                     <MTableCell className="text-right tabular-nums">
@@ -462,11 +715,31 @@ export default function DeliveryPage() {
                         <MTableCell className="text-right tabular-nums">
                           {row.difference.toLocaleString()} ₮
                         </MTableCell>
+                        <MTableCell className="min-w-[120px]" onClick={(e) => e.stopPropagation()}>
+                          <Input
+                            type="number"
+                            min={0}
+                            step={1}
+                            className="h-9 max-w-[130px] ml-auto"
+                            value={
+                              driverCashByName[row.driverName] === undefined
+                                ? ''
+                                : String(getDriverCash(row.driverName))
+                            }
+                            placeholder="0"
+                            onChange={(e) => setDriverCashForRow(row.driverName, e.target.value)}
+                            onBlur={() => flushPersistDriverCash(row.driverName)}
+                          />
+                        </MTableCell>
+                        <MTableCell className="text-right tabular-nums font-semibold">
+                          {getDriverAccount(row).toLocaleString()} ₮
+                        </MTableCell>
                       </>
                     ) : null}
                   </MTableRow>
                 ))}
                 <MTableRow className="bg-muted/40 font-semibold">
+                  {showDriverSettlement ? <MTableCell /> : null}
                   <MTableCell>Нийт</MTableCell>
                   <MTableCell />
                   <MTableCell className="text-right tabular-nums">
@@ -482,6 +755,19 @@ export default function DeliveryPage() {
                       </MTableCell>
                       <MTableCell className="text-right tabular-nums">
                         {totals.difference.toLocaleString()} ₮
+                      </MTableCell>
+                      <MTableCell className="text-right tabular-nums">
+                        {reportData
+                          .reduce((sum, row) => sum + getDriverCash(row.driverName), 0)
+                          .toLocaleString()}{' '}
+                        ₮
+                      </MTableCell>
+                      <MTableCell className="text-right tabular-nums">
+                        {(
+                          totals.difference -
+                          reportData.reduce((sum, row) => sum + getDriverCash(row.driverName), 0)
+                        ).toLocaleString()}{' '}
+                        ₮
                       </MTableCell>
                     </>
                   ) : null}
@@ -549,8 +835,21 @@ export default function DeliveryPage() {
               <p className="text-muted-foreground">Хэвлэсэн: {dayjs().format('YYYY-MM-DD HH:mm')}</p>
             </div>
 
-            <div className="report-drawer-actions text-right">
-              <Button type="button" size="sm" onClick={handlePrintDetail}>
+            <div className="report-drawer-actions flex flex-wrap items-center justify-end gap-2">
+              {showDriverSettlement ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={markingDetailPaid || selectedDeliveryIdsInDetail.length === 0}
+                  onClick={handleMarkDetailAsSettled}
+                >
+                  {markingDetailPaid ? (
+                    <Loader2 className="mr-1 h-4 w-4 animate-spin" />
+                  ) : null}
+                  Тооцоо нийлсэнээр тэмдэглэх ({selectedDeliveryIdsInDetail.length})
+                </Button>
+              ) : null}
+              <Button type="button" size="sm" variant="outline" onClick={handlePrintDetail}>
                 <Printer className="mr-1 h-4 w-4" />
                 Хэвлэх
               </Button>
@@ -560,6 +859,19 @@ export default function DeliveryPage() {
               <MTable>
                 <MTableHeader>
                   <MTableRow>
+                    {showDriverSettlement ? (
+                      <MTableHead className="w-10">
+                        <MCheckbox
+                          id="detail-select-all"
+                          label=""
+                          checked={
+                            detailDeliveries.length > 0 &&
+                            selectedDeliveryIdsInDetail.length === detailDeliveries.length
+                          }
+                          onCheckedChange={(c) => toggleSelectAllDetailDeliveries(c === true)}
+                        />
+                      </MTableHead>
+                    ) : null}
                     <MTableHead>№</MTableHead>
                     <MTableHead>Харилцагч</MTableHead>
                     <MTableHead>Бараа</MTableHead>
@@ -568,6 +880,7 @@ export default function DeliveryPage() {
                     <MTableHead>Хаяг</MTableHead>
                     <MTableHead>Үнэ</MTableHead>
                     <MTableHead>Төлөв</MTableHead>
+                    {showDriverSettlement ? <MTableHead>Тооцоо</MTableHead> : null}
                     <MTableHead>Огноо</MTableHead>
                     <MTableHead>Тайлбар</MTableHead>
                   </MTableRow>
@@ -578,6 +891,18 @@ export default function DeliveryPage() {
                       Number(record.status) === 3 ? record.delivered_at : record.updatedAt;
                     return (
                       <MTableRow key={record.id}>
+                        {showDriverSettlement ? (
+                          <MTableCell>
+                            <MCheckbox
+                              id={`detail-delivery-${record.id}`}
+                              label=""
+                              checked={selectedDeliveryIdsInDetail.includes(record.id)}
+                              onCheckedChange={(c) =>
+                                toggleDetailDelivery(record.id, c === true)
+                              }
+                            />
+                          </MTableCell>
+                        ) : null}
                         <MTableCell>{index + 1}</MTableCell>
                         <MTableCell>{record.merchant?.username || '—'}</MTableCell>
                         <MTableCell>{record.goods || '—'}</MTableCell>
@@ -596,6 +921,22 @@ export default function DeliveryPage() {
                         <MTableCell>
                           <StatusBadge record={record} />
                         </MTableCell>
+                        {showDriverSettlement ? (
+                          <MTableCell>
+                            {record.is_paid ? (
+                              <Badge className="border-0 bg-emerald-600 font-normal text-white">
+                                Тооцоо нийлсэн
+                              </Badge>
+                            ) : (
+                              <Badge
+                                variant="outline"
+                                className="border-amber-500 bg-amber-50 font-normal text-amber-700"
+                              >
+                                Нийлээгүй
+                              </Badge>
+                            )}
+                          </MTableCell>
+                        ) : null}
                         <MTableCell>
                           {value ? dayjs(value).format('YYYY-MM-DD HH:mm') : '—'}
                         </MTableCell>
@@ -606,11 +947,13 @@ export default function DeliveryPage() {
                     );
                   })}
                   <MTableRow className="bg-muted/40 font-semibold">
-                    <MTableCell colSpan={6}>Нийт</MTableCell>
+                    <MTableCell colSpan={showDriverSettlement ? 7 : 6}>Нийт</MTableCell>
                     <MTableCell className="tabular-nums">
                       {detailDeliveries.reduce((sum, d) => sum + Number(d.price), 0).toLocaleString()} ₮
                     </MTableCell>
-                    <MTableCell colSpan={3}>{detailDeliveries.length} хүргэлт</MTableCell>
+                    <MTableCell colSpan={showDriverSettlement ? 4 : 3}>
+                      {detailDeliveries.length} хүргэлт
+                    </MTableCell>
                   </MTableRow>
                 </MTableBody>
               </MTable>
