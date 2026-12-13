@@ -113,6 +113,46 @@ function productItemsToSummary(items: ProductItem[]) {
   };
 }
 
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+/** One delivery row; бараа/тоо cells stack line items with newlines (print + Excel). */
+function formatDeliveryLineItemsForExport(
+  items: Item[] | undefined,
+  legacyGoods?: string | null,
+  legacyNumber?: string | number | null
+) {
+  if (items && items.length > 0) {
+    const names = items.map((item) => item.good?.name?.trim() || '—');
+    const qtys = items.map((item) => String(item.quantity ?? '—'));
+    return {
+      goodsText: names.join('\n'),
+      qtyText: qtys.join('\n'),
+      goodsHtml: names.map(escapeHtml).join('<br/>'),
+      qtyHtml: qtys.map(escapeHtml).join('<br/>'),
+    };
+  }
+  const g = legacyGoods?.toString().trim();
+  const n =
+    legacyNumber !== null && legacyNumber !== undefined && legacyNumber !== ''
+      ? String(legacyNumber)
+      : '';
+  if (g) {
+    return {
+      goodsText: g,
+      qtyText: n || '—',
+      goodsHtml: escapeHtml(g),
+      qtyHtml: escapeHtml(n || '—'),
+    };
+  }
+  return { goodsText: '—', qtyText: '—', goodsHtml: '—', qtyHtml: '—' };
+}
+
 interface Delivery {
   id: number;
   merchant_id?: number;
@@ -703,6 +743,17 @@ const handleViewHistory = async (deliveryId: number) => {
     }
   };
   
+  async function fetchItemsMapForPrint(deliveryIds: number[]): Promise<Record<number, Item[]>> {
+    const unique = [...new Set(deliveryIds)];
+    if (unique.length === 0) return {};
+    const results = await Promise.all(unique.map((id) => fetchItemsForDelivery(id)));
+    const map: Record<number, Item[]> = {};
+    unique.forEach((id, index) => {
+      map[id] = results[index];
+    });
+    return map;
+  }
+
   async function fetchItemsForDelivery(deliveryId: number): Promise<Item[]> {
     try {
       const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/delivery/${deliveryId}/items`);
@@ -1054,13 +1105,50 @@ const handleDistrictFilterChange = (value: number | null) => {
       selectedStatuses.length > 0,
   );
 
+  const resetListPage = () => {
+    setPagination((p) => ({ ...p, current: 1 }));
+    setSelectedRowKeys([]);
+  };
+
   const applyFilterDraft = () => {
     setSearchFilter(filterDraft.search.trim());
     setDateRange([filterDraft.startDate, filterDraft.endDate]);
     setDriverFilter(filterDraft.driverId ? Number(filterDraft.driverId) : null);
     setDistrictFilter(filterDraft.districtId ? Number(filterDraft.districtId) : null);
-    setPagination((p) => ({ ...p, current: 1 }));
-    setSelectedRowKeys([]);
+    resetListPage();
+  };
+
+  const handleListFilterChange = (key: string, value: unknown) => {
+    setFilterDraft((prev) => ({ ...prev, [key]: value }));
+
+    switch (key) {
+      case 'districtId': {
+        const id = value ? Number(value) : null;
+        setDistrictFilter(Number.isFinite(id) ? id : null);
+        resetListPage();
+        break;
+      }
+      case 'driverId': {
+        const id = value ? Number(value) : null;
+        setDriverFilter(Number.isFinite(id) ? id : null);
+        resetListPage();
+        break;
+      }
+      case 'startDate': {
+        const start = typeof value === 'string' ? value : '';
+        setDateRange((range) => [start, range[1]]);
+        resetListPage();
+        break;
+      }
+      case 'endDate': {
+        const end = typeof value === 'string' ? value : '';
+        setDateRange((range) => [range[0], end]);
+        resetListPage();
+        break;
+      }
+      default:
+        break;
+    }
   };
 
   const clearListFilters = () => {
@@ -1077,8 +1165,7 @@ const handleDistrictFilterChange = (value: number | null) => {
     setDriverFilter(null);
     setDistrictFilter(null);
     setSelectedStatuses([]);
-    setPagination((p) => ({ ...p, current: 1 }));
-    setSelectedRowKeys([]);
+    resetListPage();
   };
 
   const pageDeliveryIds = useMemo(() => {
@@ -1333,33 +1420,6 @@ const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
     processExcelFile(file);
   }
 };
-const loadAllItemsForPrint = async (deliveryIds: number[]) => {
-  const missingIds = deliveryIds.filter(id => !expandedItems[id] && !loadingRows.includes(id));
-  
-  if (missingIds.length === 0) return expandedItems;
-  
-  setLoadingRows(prev => [...prev, ...missingIds]);
-  
-  try {
-    const promises = missingIds.map(id => fetchItemsForDelivery(id));
-    const results = await Promise.all(promises);
-    
-    const newExpandedItems = { ...expandedItems };
-    missingIds.forEach((id, index) => {
-      newExpandedItems[id] = results[index];
-    });
-    
-    // Return the updated items immediately
-    return newExpandedItems;
-  } catch (error) {
-    console.error('Error loading items for print:', error);
-    toast.warning('Failed to load some items for printing');
-    return expandedItems; // Return current items on error
-  } finally {
-    setLoadingRows(prev => prev.filter(id => !missingIds.includes(id)));
-  }
-};
-
 const handleExcelImport = (e: React.ChangeEvent<HTMLInputElement>) => {
   const file = e.target.files?.[0];
   if (file && file.name.endsWith('.xlsx')) {
@@ -1518,15 +1578,7 @@ const handleExcelImport = (e: React.ChangeEvent<HTMLInputElement>) => {
         className="delivery-admin-filters border-[color:var(--neon-green)]/35 bg-neon/[0.06]"
         fields={deliveryFilterFields}
         values={filterDraft}
-        onChange={(key, value) => {
-          setFilterDraft((prev) => ({ ...prev, [key]: value }));
-          if (key === 'districtId') {
-            const id = value ? Number(value) : null;
-            setDistrictFilter(Number.isFinite(id) ? id : null);
-            setPagination((p) => ({ ...p, current: 1 }));
-            setSelectedRowKeys([]);
-          }
-        }}
+        onChange={handleListFilterChange}
         onSearch={applyFilterDraft}
         onClear={clearListFilters}
         hasActiveFilters={hasActiveListFilters}
@@ -2049,22 +2101,17 @@ const handleExcelImport = (e: React.ChangeEvent<HTMLInputElement>) => {
   disabled={selectedRowKeys.length === 0}
   onClick={async () => {
     try {
-      const selectedIds = selectedRowKeys.map(id => Number(id));
-      
-      // Get the updated items directly from the function
-      const updatedItems = await loadAllItemsForPrint(selectedIds);
-      
-      const selectedRows = deliveryData.filter(item =>
+      const selectedIds = selectedRowKeys.map((id) => Number(id));
+      const itemsByDeliveryId = await fetchItemsMapForPrint(selectedIds);
+
+      const selectedRows = deliveryData.filter((item) =>
         selectedRowKeys.includes(item.id)
       );
 
-      // Use the returned items directly instead of relying on state
-      const rowsWithItems = selectedRows.map(row => ({
+      const rowsWithItems = selectedRows.map((row) => ({
         ...row,
-        items: updatedItems[row.id] || []
+        items: itemsByDeliveryId[row.id] || [],
       }));
-
-      console.log('Selected rows with items:', rowsWithItems);
 
       // Get unique driver names
       const uniqueDrivers = [...new Set(rowsWithItems
@@ -2117,6 +2164,14 @@ const handleExcelImport = (e: React.ChangeEvent<HTMLInputElement>) => {
             .items-cell {
               max-width: 200px;
               white-space: normal;
+              vertical-align: top;
+              line-height: 1.35;
+            }
+            .qty-cell {
+              vertical-align: top;
+              text-align: center;
+              line-height: 1.35;
+              min-width: 36px;
             }
             @page {
               size: A4 portrait;
@@ -2159,27 +2214,22 @@ const handleExcelImport = (e: React.ChangeEvent<HTMLInputElement>) => {
             <tbody>
         `);
 
-        rowsWithItems.forEach(row => {
-          // Format dates
-          const createdAt = row.createdAt ? dayjs(row.createdAt).format('YYYY-MM-DD HH:mm') : '-';
-          
-          // Format items as "Item1 (2), Item2 (1), ..."
-          const itemsText = row.items && row.items.length > 0 
-            ? row.items.map(item => 
-                `${item.good?.name || 'Unknown'} (${item.quantity})`
-              ).join(', ')
-            : 'Бараа байхгүй';
+        rowsWithItems.forEach((row) => {
+          const { goodsHtml, qtyHtml } = formatDeliveryLineItemsForExport(
+            row.items,
+            row.goods,
+            row.number
+          );
 
           printWindow.document.write(`
             <tr>
-              <td>${row.merchant?.username ?? '-'}</td>
-              <td>${districtAddress(row)}</td>
-              <td>${row.phone}</td>
-              <td>${row.price?.toLocaleString() ?? '0'}₮</td>
-              <td>${row.goods ?? '-'}</td>
-              <td>${row.number ?? '-'}</td>
-
-              <td>${row.comment ?? '-'}</td>
+              <td>${escapeHtml(row.merchant?.username ?? '—')}</td>
+              <td>${escapeHtml(districtAddress(row))}</td>
+              <td>${escapeHtml(String(row.phone ?? '—'))}</td>
+              <td>${escapeHtml(String(row.price?.toLocaleString() ?? '0'))}₮</td>
+              <td class="items-cell">${goodsHtml}</td>
+              <td class="qty-cell">${qtyHtml}</td>
+              <td>${escapeHtml(row.comment ?? '—')}</td>
             </tr>
           `);
         });
@@ -2210,32 +2260,42 @@ const handleExcelImport = (e: React.ChangeEvent<HTMLInputElement>) => {
   variant="outline"
   disabled={selectedRowKeys.length === 0}
   onClick={() => {
-    const selectedRows = deliveryData.filter(item =>
-      selectedRowKeys.includes(item.id)
-    );
+    void (async () => {
+      try {
+        const selectedRows = deliveryData.filter((item) =>
+          selectedRowKeys.includes(item.id)
+        );
+        const itemsByDeliveryId = await fetchItemsMapForPrint(
+          selectedRows.map((r) => r.id)
+        );
 
-    // Prepare data for Excel
-    const excelData = selectedRows.map(row => ({
-      'Дэлгүүр': row.merchant?.username ?? '-',
-      'Дүүрэг': districtLabel(row),
-      'Хаяг': row.address,
-      'Утас': row.phone,
-      'Үнэ': row.price,
-      'Бараа': row.goods,
-      'Тоо': row.number,
+        const excelData = selectedRows.map((row) => {
+          const { goodsText, qtyText } = formatDeliveryLineItemsForExport(
+            itemsByDeliveryId[row.id],
+            row.goods,
+            row.number
+          );
+          return {
+            Дэлгүүр: row.merchant?.username ?? '-',
+            Дүүрэг: districtLabel(row),
+            Хаяг: row.address,
+            Утас: row.phone,
+            Үнэ: row.price,
+            Бараа: goodsText,
+            Тоо: qtyText,
+            Тайлбар: row.comment ?? '-',
+          };
+        });
 
-      'Тайлбар': row.comment ?? '-',
-    }));
-
-    // Convert to worksheet
-    const worksheet = XLSX.utils.json_to_sheet(excelData);
-
-    // Create workbook and add worksheet
-    const workbook = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(workbook, worksheet, 'Selected Deliveries');
-
-    // Export Excel file
-    XLSX.writeFile(workbook, 'selected_deliveries.xlsx');
+        const worksheet = XLSX.utils.json_to_sheet(excelData);
+        const workbook = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(workbook, worksheet, 'Selected Deliveries');
+        XLSX.writeFile(workbook, 'selected_deliveries.xlsx');
+      } catch (error) {
+        console.error('Excel export error:', error);
+        toast.error('Excel экспортлоход алдаа гарлаа');
+      }
+    })();
   }}
 >
   Export Excel
