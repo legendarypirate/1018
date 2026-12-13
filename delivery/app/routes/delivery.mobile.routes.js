@@ -13,6 +13,10 @@ module.exports = app => {
     const delivery = require("../controllers/delivery.mobile.controller.js");
     var router = require("express").Router();
 
+    // TODO: re-enable after driver app 1.0.34+ is widely installed (sends Bearer token)
+    // const { authenticate } = require("../middleware/auth.middleware");
+    // router.use(authenticate);
+
     router.get("/reportcustomer", delivery.getCounts);
 
     router.get("/reportdata", delivery.getDeliveryStatusSummary);

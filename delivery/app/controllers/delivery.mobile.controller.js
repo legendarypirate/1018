@@ -337,17 +337,7 @@ exports.report = async (req, res) => {
 };
 
 exports.completeDelivery = async (req, res) => {
-  // Use multer to parse the form data first
-  upload.single('image')(req, res, async (err) => {
-    if (err) {
-      console.error('Multer error:', err);
-      return res.status(400).send({
-        success: false,
-        message: "File upload error: " + err.message,
-      });
-    }
-
-    // Now process the request
+  const runComplete = async () => {
     const id = req.params.id;
     
     console.log('=== DELIVERY COMPLETION REQUEST ===');
@@ -375,6 +365,19 @@ exports.completeDelivery = async (req, res) => {
         return res.status(404).send({
           success: false,
           message: "Delivery not found.",
+        });
+      }
+
+      if (
+        req.user?.id &&
+        delivery.driver_id &&
+        Number(req.user.id) !== Number(delivery.driver_id) &&
+        Number(req.user.role) !== 1
+      ) {
+        await t.rollback();
+        return res.status(403).send({
+          success: false,
+          message: "Энэ хүргэлт таньд хуваарилаагүй байна.",
         });
       }
 
@@ -486,7 +489,23 @@ exports.completeDelivery = async (req, res) => {
         message: "Server error: " + err.message,
       });
     }
-  });
+  };
+
+  const contentType = String(req.headers["content-type"] || "");
+  if (contentType.includes("multipart/form-data")) {
+    upload.single("image")(req, res, (err) => {
+      if (err) {
+        console.error("Multer error:", err);
+        return res.status(400).send({
+          success: false,
+          message: "File upload error: " + err.message,
+        });
+      }
+      void runComplete();
+    });
+  } else {
+    void runComplete();
+  }
 };
 
  exports.getDeliveryStatusSummary = async (req, res) => {
@@ -678,6 +697,19 @@ exports.updateStatus = async (req, res) => {
       return res.status(404).send({
         success: false,
         message: "Delivery not found.",
+      });
+    }
+
+    if (
+      req.user?.id &&
+      delivery.driver_id &&
+      Number(req.user.id) !== Number(delivery.driver_id) &&
+      Number(req.user.role) !== 1
+    ) {
+      await t.rollback();
+      return res.status(403).send({
+        success: false,
+        message: "Энэ хүргэлт таньд хуваарилаагүй байна.",
       });
     }
 
