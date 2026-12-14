@@ -753,21 +753,11 @@ const handleViewHistory = async (deliveryId: number) => {
       const result = await response.json();
   
       if (result.success) {
-        // Close the modal and reset the state
         setIsStatusModal(false);
         setSelectedStatusId(null);
-        alert('Deliveries status changed successfully.');
-  
-        // Fetch updated delivery data here to refresh the table
-        const updatedDeliveriesResponse = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/delivery`);
-        const updatedDeliveries = await updatedDeliveriesResponse.json();
-  
-        if (updatedDeliveries.success) {
-          // Update the state with the new deliveries data
-          setDeliveryData(updatedDeliveries.data);
-        } else {
-          alert('Failed to fetch updated deliveries data.');
-        }
+        setSelectedRowKeys([]);
+        toast.success('Deliveries status changed successfully.');
+        setRefreshKey((prev) => prev + 1);
       } else {
         alert('Failed to allocate deliveries.');
       }
@@ -963,11 +953,7 @@ const handleDistrictFilterChange = (value: number | null) => {
 
       toast.success("Амжилттай устгагдлаа");
 
-      const refreshed = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/delivery`);
-      const refreshedResult = await refreshed.json();
-      if (refreshedResult.success) {
-        setDeliveryData(refreshedResult.data);
-      }
+      setRefreshKey((prev) => prev + 1);
 
       setCreateFields(emptyDeliveryForm());
       setIsDrawerVisible(false);
@@ -1601,21 +1587,11 @@ const handleExcelImport = (e: React.ChangeEvent<HTMLInputElement>) => {
       const result = await response.json();
   
       if (result.success) {
-        // Close the modal and reset the state
         setIsModalVisible(false);
         setSelectedDriverId(null);
-        alert('Deliveries allocated to the driver successfully.');
-  
-        // Fetch updated delivery data here to refresh the table
-        const updatedDeliveriesResponse = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/delivery`);
-        const updatedDeliveries = await updatedDeliveriesResponse.json();
-  
-        if (updatedDeliveries.success) {
-          // Update the state with the new deliveries data
-          setDeliveryData(updatedDeliveries.data);
-        } else {
-          alert('Failed to fetch updated deliveries data.');
-        }
+        setSelectedRowKeys([]);
+        toast.success('Deliveries allocated to the driver successfully.');
+        setRefreshKey((prev) => prev + 1);
       } else {
         alert('Failed to allocate deliveries.');
       }
