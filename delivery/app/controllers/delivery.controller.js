@@ -18,7 +18,10 @@ const {
   summaryFromNamedLines,
   enrichDeliveryPlain,
 } = require("../utils/deliveryGoodsSummary");
-const { pendingGoodsReturnStatusIds } = require("../utils/pendingGoodsReturn");
+const {
+  EXCLUDED_PENDING_GOODS_RETURN_STATUS_IDS,
+  isPendingGoodsReturnStatus,
+} = require("../utils/pendingGoodsReturn");
 
 exports.upload = async (req, res) => {
   try {
@@ -888,15 +891,14 @@ exports.toggleGoodBack = async (req, res) => {
       });
     }
 
-    const eligibleStatuses = await pendingGoodsReturnStatusIds(db);
     const notEligible = deliveries.filter(
-      (d) => !eligibleStatuses.includes(Number(d.status)),
+      (d) => !isPendingGoodsReturnStatus(d.status),
     );
     if (notEligible.length > 0) {
       return res.status(400).json({
         success: false,
         message:
-          "Зөвхөн цуцлагдсан эсвэл буцаасан хүргэлт дээр Бараа авсан гэж тэмдэглэнэ.",
+          "Зөвхөн шинэ, хуваарилсан, хүргэсэн бус төлөвт Бараа авсан гэж тэмдэглэнэ.",
       });
     }
 
@@ -957,9 +959,8 @@ exports.findAll = async (req, res) => {
     }
 
     if (pendingGoodsReturn) {
-      const pendingStatusIds = await pendingGoodsReturnStatusIds(db);
       where.status = {
-        [Op.in]: pendingStatusIds.length > 0 ? pendingStatusIds : [-1],
+        [Op.notIn]: EXCLUDED_PENDING_GOODS_RETURN_STATUS_IDS,
       };
       andParts.push({
         [Op.or]: [{ is_good_back: false }, { is_good_back: null }],

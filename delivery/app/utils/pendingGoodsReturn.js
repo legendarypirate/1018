@@ -1,29 +1,31 @@
-const deliveryStock = require("../services/deliveryStock.service");
+/** Шинэ (1), хуваарилсан (2), хүргэсэн (3) — бусад бүх төлөв “Аваагүй бараа” жагсаалтад орно. */
+const EXCLUDED_PENDING_GOODS_RETURN_STATUS_IDS = [1, 2, 3];
 
-/** Status labels that mean physical goods should return to warehouse. */
-const PENDING_GOODS_RETURN_LABEL = /^(цуцалсан|буцаасан)$/iu;
+function isPendingGoodsReturnStatus(statusId) {
+  const id = Number(statusId);
+  if (!Number.isFinite(id)) return false;
+  return !EXCLUDED_PENDING_GOODS_RETURN_STATUS_IDS.includes(id);
+}
 
 async function pendingGoodsReturnStatusIds(db) {
   const rows = await db.statuses.findAll({
-    attributes: ["id", "status"],
+    attributes: ["id"],
     raw: true,
   });
 
-  const fromNames = rows
-    .filter((r) =>
-      PENDING_GOODS_RETURN_LABEL.test(String(r.status || "").trim()),
-    )
+  const ids = rows
     .map((r) => Number(r.id))
-    .filter((id) => Number.isFinite(id));
+    .filter((id) => Number.isFinite(id) && isPendingGoodsReturnStatus(id));
 
-  if (fromNames.length > 0) {
-    return [...new Set(fromNames)];
+  if (ids.length > 0) {
+    return [...new Set(ids)];
   }
 
-  return [...deliveryStock.RESTORE_STOCK_STATUSES];
+  return [];
 }
 
 module.exports = {
+  EXCLUDED_PENDING_GOODS_RETURN_STATUS_IDS,
+  isPendingGoodsReturnStatus,
   pendingGoodsReturnStatusIds,
-  PENDING_GOODS_RETURN_LABEL,
 };
