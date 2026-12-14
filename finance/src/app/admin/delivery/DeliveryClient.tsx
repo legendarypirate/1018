@@ -1558,6 +1558,7 @@ const handleExcelImport = (e: React.ChangeEvent<HTMLInputElement>) => {
         throw new Error(result.message || 'Бараа авсан тэмдэглэхэд алдаа гарлаа');
       }
       toast.success(result.message || 'Амжилттай өөрчлөгдлөө');
+      setSelectedRowKeys([]);
       setRefreshKey((prev) => prev + 1);
     } catch (error) {
       const err = error as Error;
@@ -1685,6 +1686,7 @@ const handleExcelImport = (e: React.ChangeEvent<HTMLInputElement>) => {
                   }
                   return next;
                 });
+                setSelectedRowKeys([]);
                 setPagination((p) => ({ ...p, current: 1 }));
               }}
             >
