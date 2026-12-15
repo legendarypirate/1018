@@ -40,6 +40,8 @@ export interface MFiltersProps {
   children?: React.ReactNode;
   /** Tight 1–2 row toolbar (no field labels, placeholders only). */
   dense?: boolean;
+  /** When true, hide the manual search button (filters apply as you type / change). */
+  liveSearch?: boolean;
 }
 
 export function MFilters({
@@ -55,18 +57,21 @@ export function MFilters({
   className,
   children,
   dense = false,
+  liveSearch = false,
 }: MFiltersProps) {
   const actions = (
     <div className="flex shrink-0 items-center gap-1.5">
-      <Button
-        type="button"
-        onClick={onSearch}
-        size="sm"
-        className="h-8 cursor-pointer gap-1.5 bg-[color:var(--neon-green-dim)] px-2.5 text-xs font-semibold text-white shadow-sm hover:bg-[color:var(--neon-green)]"
-      >
-        <Search className="size-3.5" />
-        {searchLabel}
-      </Button>
+      {!liveSearch ? (
+        <Button
+          type="button"
+          onClick={onSearch}
+          size="sm"
+          className="h-8 cursor-pointer gap-1.5 bg-[color:var(--neon-green-dim)] px-2.5 text-xs font-semibold text-white shadow-sm hover:bg-[color:var(--neon-green)]"
+        >
+          <Search className="size-3.5" />
+          {searchLabel}
+        </Button>
+      ) : null}
       {hasActiveFilters ? (
         <Button
           type="button"

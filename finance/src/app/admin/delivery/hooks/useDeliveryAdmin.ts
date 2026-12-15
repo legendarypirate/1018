@@ -56,6 +56,7 @@ const [historyLoading, setHistoryLoading] = useState(false);
   const [status, setStatus] = useState<{ id: number; status: string }[]>([]);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const searchDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [products, setProducts] = useState<{ id: string; name: string }[]>([]);
   const [permissions, setPermissions] = useState<string[]>([]);
 
@@ -728,6 +729,15 @@ const handleDistrictFilterChange = (value: number | null) => {
 
   const handleListFilterChange = (key: string, value: unknown) => {
     setFilterDraft((prev) => ({ ...prev, [key]: value }));
+
+    if (key === 'search') {
+      if (searchDebounceRef.current) clearTimeout(searchDebounceRef.current);
+      searchDebounceRef.current = setTimeout(() => {
+        setSearchFilter(String(value ?? '').trim());
+        resetListPage();
+      }, 350);
+      return;
+    }
 
     switch (key) {
       case 'districtId': {

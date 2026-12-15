@@ -209,6 +209,7 @@ export function DeliveryAdminView({ vm }: Props) {
 
       <MFilters
         dense
+        liveSearch
         className="delivery-admin-filters border-[color:var(--neon-green)]/35 bg-neon/[0.06]"
         fields={deliveryFilterFields}
         values={filterDraft}
