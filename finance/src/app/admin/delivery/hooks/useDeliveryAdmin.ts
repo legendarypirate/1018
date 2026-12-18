@@ -673,13 +673,6 @@ const handleDistrictFilterChange = (value: number | null) => {
 
   const deliveryFilterFields = useMemo((): FilterField[] => {
     const fields: FilterField[] = [
-      {
-        key: 'search',
-        label: 'Хайлт',
-        type: 'text',
-        placeholder: 'Дүүрэг, бараа, утас, хаяг…',
-        className: 'w-[min(100%,14rem)] shrink-0 sm:w-72',
-      },
       { key: 'startDate', label: 'Эхлэх огноо', type: 'ymd-date', placeholder: 'yyyy.mm.dd' },
       { key: 'endDate', label: 'Дуусах огноо', type: 'ymd-date', placeholder: 'yyyy.mm.dd' },
     ];

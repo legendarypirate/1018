@@ -10,11 +10,8 @@ import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import {
   tableCardClass,
-  CreateButton,
   EditButton,
-  ExportButton,
   HistoryButton,
-  ImportButton,
   MCheckbox,
   MInput,
   MSelect,
@@ -22,7 +19,6 @@ import {
   MFilters,
   MTable,
   TableFooter,
-  Tabs,
   MTableBody,
   MTableCell,
   MTableHead,
@@ -52,7 +48,13 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { AdminDrawer } from '@/components/admin';
+import {
+  AdminActionButton,
+  AdminDrawer,
+  AdminPage,
+  AdminSearchInput,
+  AdminToolbar,
+} from '@/components/admin';
 import { districtLabel } from '../utils/district';
 import { productItemsToSummary } from '../utils/productLines';
 import { exportSelectedDeliveriesToExcel, printSelectedDeliveries } from '../utils/deliveryPrintExport';
@@ -62,7 +64,6 @@ type Props = { vm: DeliveryAdminVM };
 
 export function DeliveryAdminView({ vm }: Props) {
   const {
-    fileInputRef,
     selectedRowKeys,
     setSelectedRowKeys,
     isModalVisible,
@@ -101,10 +102,6 @@ export function DeliveryAdminView({ vm }: Props) {
     permissions,
     isMerchant,
     username,
-    importErrorModalOpen,
-    setImportErrorModalOpen,
-    importErrorList,
-    importMissingGoodNames,
     isPaid,
     isRural,
     setIsRural,
@@ -133,8 +130,6 @@ export function DeliveryAdminView({ vm }: Props) {
     selectedMerchantId,
     setDriverFilter,
     filterDraft,
-    listTab,
-    setListTab,
     deliveryTableRows,
     deliveryFilterFields,
     hasActiveListFilters,
@@ -169,7 +164,6 @@ export function DeliveryAdminView({ vm }: Props) {
     handleOk,
     handleDeleteProduct,
     toggleStatus,
-    handleExcelImport,
     handleCloseDrawer,
     handleAllocateToDriver,
     handleDriverSelection,
@@ -181,30 +175,22 @@ export function DeliveryAdminView({ vm }: Props) {
   } = vm;
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-2 pb-20" onFocusCapture={() => void fetchDriver()}>
-      <div className="flex items-center justify-between gap-3">
-        <h1 className="text-lg font-semibold tracking-tight">Хүргэлт</h1>
-        <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
-          {hasPermission('delivery:excel_import_delivery') && (
-            <ImportButton type="button" text="Импорт" tooltip={false} onClick={() => fileInputRef.current?.click()} />
-          )}
-          {hasPermission('delivery:excel_import_delivery') && (
-            <ExportButton
-              text="Template"
-              tooltip={false}
-              onClick={() => {
-                window.location.href = '/delivery_import_template.xlsx';
-              }}
-            />
-          )}
-          <CreateButton text="Хүргэлт нэмэх" tooltip={false} onClick={handleDeliveryButton} />
-        </div>
-      </div>
-
-      <Tabs
-        tabs={[{ id: 'list', label: 'Жагсаалт' }]}
-        activeTab={listTab}
-        onChange={setListTab}
+    <div className="flex min-h-0 flex-1 flex-col pb-20" onFocusCapture={() => void fetchDriver()}>
+      <AdminPage title="Хүргэлт" className="flex min-h-0 flex-1 flex-col space-y-3 !pb-0">
+      <AdminToolbar
+        className="gap-3 py-1"
+        filters={
+          <AdminSearchInput
+            inputSize="default"
+            containerClassName="w-[min(100%,14rem)] shrink-0 sm:w-72"
+            placeholder="Дүүрэг, бараа, утас, хаяг…"
+            value={filterDraft.search}
+            onChange={(e) => handleListFilterChange('search', e.target.value)}
+          />
+        }
+        actions={
+          <AdminActionButton onClick={handleDeliveryButton}>Хүргэлт нэмэх</AdminActionButton>
+        }
       />
 
       <MFilters
@@ -274,14 +260,6 @@ export function DeliveryAdminView({ vm }: Props) {
           </>
         ) : null}
       </MFilters>
-
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept=".xlsx, .xls"
-          className="hidden"
-          onChange={handleExcelImport}
-        />
 
         <div className="flex min-h-0 flex-1 flex-col">
           <div className={cn('min-h-[320px] flex-1 overflow-auto', tableCardClass, 'rounded-b-none border-b-0')}>
@@ -460,39 +438,6 @@ export function DeliveryAdminView({ vm }: Props) {
             onPageChange={(page) => setPagination((prev) => ({ ...prev, current: page }))}
           />
         </div>
-
-        <Dialog open={importErrorModalOpen} onOpenChange={setImportErrorModalOpen}>
-          <DialogContent className="max-w-2xl max-h-[85vh] overflow-y-auto">
-            <DialogHeader>
-              <DialogTitle>Импортын алдаа</DialogTitle>
-            </DialogHeader>
-            {importMissingGoodNames.length > 0 && (
-              <div className="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm">
-                <p className="font-medium mb-2">Олдоогүй барааны нэр (агуулахад бүртгэгдээгүй)</p>
-                <ul className="list-disc pl-5">
-                  {importMissingGoodNames.map((name) => (
-                    <li key={name}>
-                      <strong>{name}</strong>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-            <p className="text-sm">Дараах алдаануудыг зассны дараа дахин импорт хийнэ үү:</p>
-            <ul className="max-h-80 overflow-auto list-disc pl-5 text-sm">
-              {importErrorList.map((err, idx) => (
-                <li key={`${idx}-${err}`} className="mb-1.5">
-                  {err}
-                </li>
-              ))}
-            </ul>
-            <DialogFooter>
-              <Button type="button" onClick={() => setImportErrorModalOpen(false)}>
-                Ойлголоо
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
 
         <AdminDrawer
           title="Хүргэлт үүсгэх"
@@ -1107,6 +1052,7 @@ export function DeliveryAdminView({ vm }: Props) {
             </div>
           </div>
         </AdminDrawer>
+      </AdminPage>
     </div>
   );
 
